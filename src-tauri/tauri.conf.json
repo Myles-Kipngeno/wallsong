@@ -47,6 +47,7 @@
   },
   "bundle": {
     "active": true,
+    "createUpdaterArtifacts": true,
     "targets": [
       "nsis"
     ],
@@ -56,5 +57,16 @@
       "icons/128x128@2x.png",
       "icons/icon.ico"
     ]
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEM3MzZCMDRDMjc2MkI5Q0IKUldUTHVXSW5UTEEyeDQwZzdlYnB2R1BGKzJUSzVHSml1dmphZmZnQTZGeGtBR1BJZkFZam43cHoK",
+      "endpoints": [
+        "https://github.com/Myles-Kipngeno/wallsong/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
   }
 }

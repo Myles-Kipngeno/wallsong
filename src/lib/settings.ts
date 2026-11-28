@@ -114,6 +114,8 @@ export interface Settings {
   general: {
     /** "dock": hidden from the desktop, shown in the Dock's Desktop tile. "desktop": left on the desktop. */
     desktopIcons: "dock" | "desktop";
+    /** "auto": download & install on startup; "notify": download & prompt; "off": manual only. */
+    autoUpdate: "auto" | "notify" | "off";
   };
   dock: {
     /** Folded down to just the song (the chevron). */
@@ -172,7 +174,7 @@ export const DEFAULT_SETTINGS: Settings = {
   controlsDisplay: null,
   keepAwake: true,
   controls: { tilt: true, listCollapsed: false, bottom: "dock" },
-  general: { desktopIcons: "dock" },
+  general: { desktopIcons: "dock", autoUpdate: "auto" },
   dock: {
     folded: false,
     items: DEFAULT_DOCK_ITEMS,

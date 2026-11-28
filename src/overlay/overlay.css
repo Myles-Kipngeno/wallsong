@@ -39,6 +39,7 @@ html[data-view="overlay"] #root {
 .continue,
 .starting { z-index: 2; }
 .toast { z-index: 3; }
+.update-banner { z-index: 3; }
 
 :where(.overlay) button {
   font: inherit;
@@ -376,6 +377,7 @@ html[data-view="overlay"] #root {
 /* With the Dock, cards end 2vh above the icon row that sits on it (--dock-clear, set by Overlay). */
 .overlay.dock-mode .card { bottom: var(--dock-clear); }
 .overlay.dock-mode .toast { bottom: var(--dock-clear); }
+.overlay.dock-mode .update-banner { bottom: calc(var(--dock-clear) + 4.8vh); }
 
 .card-head { display: flex; align-items: center; gap: 0.6vh; padding: 1.2vh 1.4vh 0.4vh; }
 .card-title { flex: 1; font-weight: 600; font-size: 1.05em; padding-left: 0.6vh; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -547,6 +549,27 @@ p.empty { margin: 0; padding: 4vh 2vh; text-align: center; color: var(--muted); 
   pointer-events: none;
   animation: pop-in 220ms ease-out;
 }
+
+.update-banner {
+  position: absolute;
+  left: 50%;
+  bottom: calc(14vh + 15vh);
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 1.2vh;
+  max-width: 52vw;
+  padding: 0.8vh 1.4vh;
+  border-radius: 999px;
+  background: var(--glass-strong);
+  border: 1px solid var(--line);
+  font-size: 0.9em;
+  backdrop-filter: blur(18px);
+  animation: pop-in 220ms ease-out;
+}
+.update-banner-text { white-space: nowrap; }
+.update-banner-actions { display: inline-flex; gap: 0.6vh; }
+.update-banner-actions .pill-btn { padding: 0.45vh 1.1vh; font-size: 0.9em; }
 
 /* ---------- Settings ---------- */
 

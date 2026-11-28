@@ -3,6 +3,7 @@ import { call, on } from "../lib/bus";
 import { inTauri } from "../lib/native";
 import { usePalette } from "../lib/palette";
 import { saveSettings, useSettings, type DockItem } from "../lib/settings";
+import { installUpdate, useUpdateState } from "../lib/updater";
 import type { AlbumPage, ArtistPage, MusicItem, SearchResults } from "../lib/types";
 import { AlbumView, ArtistView, SearchView } from "./Browse";
 import { Dock, saveDockItems, type DockPlace } from "./Dock";
@@ -119,6 +120,7 @@ function useHitRegions(): () => void {
 export default function Overlay() {
   const ws = useWs();
   const settings = useSettings();
+  const updateState = useUpdateState();
   const sessions = useSessions();
   const workArea = useWorkArea();
   const lyric = useLyricLine();
@@ -205,6 +207,9 @@ export default function Overlay() {
   }, []);
   const openSettings = useCallback((section?: string) => setStack([{ kind: "settings", section }]), []);
 
+  const [dismissedUpdate, setDismissedUpdate] = useState<string | null>(null);
+  const [updateCountdown, setUpdateCountdown] = useState<number | null>(null);
+
   // Tray menu and Ctrl+Alt+Space.
   useEffect(() => {
     const offs: Array<() => void> = [];
@@ -212,11 +217,38 @@ export default function Overlay() {
     const keep = (u: () => void) => (disposed ? u() : offs.push(u));
     on("open-search", openSearch).then(keep);
     on("open-settings", () => openSettings()).then(keep);
+    on("open-updates", () => openSettings("general")).then(keep);
     return () => {
       disposed = true;
       offs.forEach((o) => o());
     };
   }, [openSearch, openSettings]);
+
+  // Auto-install downloaded updates after a short cancellable notice when enabled.
+  useEffect(() => {
+    if (
+      updateState?.phase !== "ready" ||
+      !updateState.version ||
+      settings.general.autoUpdate !== "auto" ||
+      dismissedUpdate === updateState.version
+    ) {
+      setUpdateCountdown(null);
+      return;
+    }
+    let left = 6;
+    setUpdateCountdown(left);
+    const id = window.setInterval(() => {
+      left -= 1;
+      if (left <= 0) {
+        window.clearInterval(id);
+        setUpdateCountdown(null);
+        void installUpdate().catch(() => {});
+      } else {
+        setUpdateCountdown(left);
+      }
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [updateState?.phase, updateState?.version, settings.general.autoUpdate, dismissedUpdate]);
 
   // Esc closes a menu, then leaves Edit Dock, then goes back, then closes the card.
   // Switching to another app folds everything away.
@@ -547,6 +579,7 @@ export default function Overlay() {
                 section={view.section}
                 ws={ws}
                 c1={c1}
+                updateState={updateState}
                 onEditDock={() => {
                   close();
                   if (dockMode) setEditing(true);
@@ -556,6 +589,41 @@ export default function Overlay() {
           </div>
         </section>
       )}
+
+      {updateState &&
+        (updateState.phase === "downloading" ||
+          updateState.phase === "installing" ||
+          (updateState.phase === "ready" && dismissedUpdate !== updateState.version)) && (
+          <div className="update-banner" data-hit={updateState.phase === "ready" ? "" : undefined}>
+            <span className="update-banner-text">
+              {updateState.phase === "downloading" &&
+                `Downloading Wallsong v${updateState.version ?? ""}${
+                  updateState.total ? ` (${Math.min(100, Math.round((updateState.downloaded / updateState.total) * 100))}%)` : "…"
+                }`}
+              {updateState.phase === "installing" && `Updating to Wallsong v${updateState.version ?? ""}…`}
+              {updateState.phase === "ready" &&
+                (updateCountdown !== null
+                  ? `Wallsong v${updateState.version} ready · Updating in ${updateCountdown}s`
+                  : `Wallsong v${updateState.version} is ready`)}
+            </span>
+            {updateState.phase === "ready" && (
+              <span className="update-banner-actions">
+                <button className="pill-btn primary" onClick={() => void installUpdate().catch(() => {})}>
+                  Update now
+                </button>
+                <button
+                  className="pill-btn"
+                  onClick={() => {
+                    setUpdateCountdown(null);
+                    setDismissedUpdate(updateState.version);
+                  }}
+                >
+                  Later
+                </button>
+              </span>
+            )}
+          </div>
+        )}
 
       {ws?.notice && <div className="toast">{ws.notice}</div>}
 

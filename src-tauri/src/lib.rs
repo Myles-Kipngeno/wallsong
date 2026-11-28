@@ -20,6 +20,7 @@
 mod lyrics;
 mod meta;
 mod settings;
+mod updater;
 mod weather;
 mod ytmusic;
 
@@ -450,7 +451,7 @@ fn start_visibility_watch(app: AppHandle) {
 
 // ---------- tray and hotkey ----------
 
-fn quit(app: &AppHandle) {
+pub(crate) fn prepare_for_exit(app: &AppHandle) {
     // Desktop icons come back before anything else.
     apply_icons(false);
     for (label, window) in app.webview_windows() {
@@ -459,17 +460,22 @@ fn quit(app: &AppHandle) {
     }
     #[cfg(windows)]
     desktop::restore_wallpaper();
+}
+
+fn quit(app: &AppHandle) {
+    prepare_for_exit(app);
     app.exit(0);
 }
 
 fn build_tray(app: &tauri::App, initial: &Value) -> tauri::Result<()> {
     let search = MenuItem::with_id(app, "search", "Search music (Ctrl+Alt+Space)", true, None::<&str>)?;
     let settings = MenuItem::with_id(app, "settings", "Settings", true, None::<&str>)?;
+    let updates = MenuItem::with_id(app, "updates", "Check for updates", true, None::<&str>)?;
     let toggle = MenuItem::with_id(app, "controls", "Show or hide controls", true, None::<&str>)?;
     let icons = MenuItem::with_id(app, "icons", icons_menu_label(icons_in_dock(initial)), true, None::<&str>)?;
     let devtools = MenuItem::with_id(app, "devtools", "Open devtools", true, None::<&str>)?;
     let quit_item = MenuItem::with_id(app, "quit", "Quit Wallsong", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&search, &settings, &toggle, &icons, &devtools, &quit_item])?;
+    let menu = Menu::with_items(app, &[&search, &settings, &updates, &toggle, &icons, &devtools, &quit_item])?;
     app.manage(IconsMenuItem(icons));
     let mut tray = TrayIconBuilder::with_id("wallsong")
         .tooltip("Wallsong")
@@ -477,6 +483,10 @@ fn build_tray(app: &tauri::App, initial: &Value) -> tauri::Result<()> {
         .on_menu_event(|app, event| match event.id.as_ref() {
             "search" => show_overlay(app, "open-search"),
             "settings" => show_overlay(app, "open-settings"),
+            "updates" => {
+                updater::trigger_check(app.clone());
+                show_overlay(app, "open-updates");
+            }
             "devtools" => {
                 #[cfg(feature = "devtools")]
                 for label in ["wallpaper", "overlay"] {
@@ -942,7 +952,11 @@ pub fn run() {
         }
     }
 
-    let app = tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(desktop)]
+    let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
+
+    let app = builder
         .invoke_handler(tauri::generate_handler![
             media_control,
             media_sessions,
@@ -976,10 +990,14 @@ pub fn run() {
             mini_open,
             mini_resize,
             mini_close,
-            mini_place
+            mini_place,
+            updater::app_update_state,
+            updater::app_update_check,
+            updater::app_update_install
         ])
         .setup(|app| {
             let handle = app.handle().clone();
+            updater::init(&handle);
             let settings = Settings::load(&handle);
             let initial = settings.get();
             app.manage(settings);
@@ -1033,6 +1051,7 @@ pub fn run() {
             }
 
             apply_settings(&handle, None, &initial);
+            updater::start(handle);
             Ok(())
         })
         .build(tauri::generate_context!())

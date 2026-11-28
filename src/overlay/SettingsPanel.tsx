@@ -4,6 +4,7 @@ import { inTauri } from "../lib/native";
 import { CLOCK_FONTS, LYRIC_FONTS } from "../lib/fonts";
 import { GLOW_STYLE_HINTS } from "../components/GlowCanvas";
 import { CARD_LAYOUTS, LYRIC_STYLES, saveSettings, type DisplayRole, type LyricStyle, type Settings } from "../lib/settings";
+import { checkForUpdates, installUpdate, type UpdateStatus } from "../lib/updater";
 import type { Place, WsState } from "../lib/types";
 import { resetDock } from "./Dock";
 import { Icon, type IconName } from "./icons";
@@ -194,6 +195,7 @@ export function SettingsPanel({
   section: initial,
   ws,
   c1,
+  updateState,
   onEditDock,
 }: {
   settings: Settings;
@@ -201,6 +203,7 @@ export function SettingsPanel({
   /** For the player card previews (they show the song playing). */
   ws: WsState | null;
   c1: string;
+  updateState?: UpdateStatus | null;
   onEditDock: () => void;
 }) {
   const [section, setSection] = useState<Section>(isSection(initial) ? initial : "lyrics");
@@ -503,13 +506,65 @@ export function SettingsPanel({
               ]}
               onChange={(desktopIcons) => void saveSettings({ general: { desktopIcons } })}
             />
+            <h3>Updates</h3>
+            <Segmented
+              label="Auto-updates"
+              value={settings.general.autoUpdate}
+              options={[
+                { id: "auto", label: "Auto-install" },
+                { id: "notify", label: "Notify" },
+                { id: "off", label: "Manual" },
+              ]}
+              onChange={(autoUpdate) => void saveSettings({ general: { autoUpdate } })}
+            />
+            <div className="set-row">
+              <span>{updateSummary(updateState)}</span>
+              {updateState?.phase === "ready" || updateState?.phase === "available" ? (
+                <button className="pill-btn primary" onClick={() => void installUpdate().catch(() => {})}>
+                  Install v{updateState.version}
+                </button>
+              ) : (
+                <button
+                  className="pill-btn"
+                  disabled={!inTauri || updateState?.phase === "checking" || updateState?.phase === "downloading" || updateState?.phase === "installing"}
+                  onClick={() => void checkForUpdates().catch(() => {})}
+                >
+                  {updateState?.phase === "checking" ? "Checking…" : "Check for updates"}
+                </button>
+              )}
+            </div>
             <p className="set-hint">Ctrl+Alt+Space opens search from anywhere. Quit from the Wallsong icon by the clock.</p>
-            <p className="set-hint">Wallsong 0.5.2</p>
+            <p className="set-hint">Wallsong {updateState?.currentVersion ?? "0.5.2"}</p>
           </>
         )}
       </div>
     </div>
   );
+}
+
+function updateSummary(u?: UpdateStatus | null): string {
+  if (!inTauri) return "Updates work in the installed Wallsong app.";
+  if (!u) return "Ready to check for updates.";
+  switch (u.phase) {
+    case "checking":
+      return "Checking GitHub Releases…";
+    case "available":
+      return `Wallsong v${u.version ?? ""} is available.`;
+    case "downloading": {
+      const pct = u.total ? ` (${Math.min(100, Math.round((u.downloaded / u.total) * 100))}%)` : "…";
+      return `Downloading v${u.version ?? ""}${pct}`;
+    }
+    case "ready":
+      return `Wallsong v${u.version ?? ""} is downloaded and ready to install.`;
+    case "installing":
+      return `Installing v${u.version ?? ""} and restarting…`;
+    case "up-to-date":
+      return `You're on the latest version (v${u.currentVersion}).`;
+    case "error":
+      return u.error ? `Update check failed: ${u.error}` : "Update check failed.";
+    default:
+      return `Installed version: v${u.currentVersion}`;
+  }
 }
 
 /** Tiny static sample of each lyric style for the gallery. */
