@@ -1,6 +1,6 @@
 [package]
 name = "wallsong"
-version = "0.5.2"
+version = "0.5.3"
 description = "Wallsong: your desktop, on the beat"
 edition = "2021"
 
@@ -41,6 +41,7 @@ windows = { version = "0.61", features = [
   "Win32_System_Power",
   "Win32_UI_Shell",
   "Win32_UI_Shell_Common",
+  "Win32_Graphics_Dwm",
   "Win32_Graphics_Gdi",
   "Win32_Storage_FileSystem",
   "Win32_UI_Controls",

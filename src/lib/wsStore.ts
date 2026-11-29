@@ -10,7 +10,7 @@ function ensureInit() {
   if (initialized) return;
   initialized = true;
 
-  on<WsState>("ws-state", (s) => {
+  void on<WsState>("ws-state", (s) => {
     currentState = s;
     for (const listener of listeners) {
       try {
@@ -19,10 +19,16 @@ function ensureInit() {
         console.error("wsStore listener error:", err);
       }
     }
+  }).then(() => {
+    // Ask wallpaper window to send current state as soon as the listener is attached.
+    send<WsCmd>("ws-cmd", { type: "hello" });
+    // If Overlay mounted before Wallpaper finished attaching ws-cmd, retry briefly until state arrives.
+    for (const delay of [200, 600, 1500]) {
+      window.setTimeout(() => {
+        if (currentState === null) send<WsCmd>("ws-cmd", { type: "hello" });
+      }, delay);
+    }
   });
-
-  // Ask wallpaper window to send current state immediately
-  send<WsCmd>("ws-cmd", { type: "hello" });
 }
 
 /** Returns the latest raw WsState snapshot without subscribing to React state updates. */

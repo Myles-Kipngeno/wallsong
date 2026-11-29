@@ -99,9 +99,10 @@ impl Analyser {
     }
 }
 
-fn open_loopback(shared: Arc<Shared>) -> Result<cpal::Stream, String> {
+fn open_loopback(shared: Arc<Shared>) -> Result<(cpal::Stream, Option<String>), String> {
     let host = cpal::default_host();
     let device = host.default_output_device().ok_or("no speakers or headphones found")?;
+    let device_name = device.name().ok();
     let supported = device.default_output_config().map_err(|e| e.to_string())?;
     let channels = supported.channels() as usize;
     let sample_rate = supported.sample_rate().0;
@@ -140,35 +141,43 @@ fn open_loopback(shared: Arc<Shared>) -> Result<cpal::Stream, String> {
         }
         other => return Err(format!("unsupported audio format: {other:?}")),
     };
-    stream.map_err(|e| e.to_string())
+    stream.map(|s| (s, device_name)).map_err(|e| e.to_string())
 }
 
 pub fn start(app: AppHandle) {
     thread::spawn(move || {
         let shared = Arc::new(Shared::default());
-        // The stream must stay alive (and on this thread) for capture to continue.
-        let mut _stream = match open_loopback(shared.clone()) {
-            Ok(s) => s,
-            Err(e) => {
-                log::error!("audio capture failed: {e}");
-                let _ = app.emit("audio-error", e);
-                return;
+        let mut reported_error = false;
+        let (mut _stream, mut device_name) = loop {
+            match open_loopback(shared.clone()).and_then(|(s, name)| s.play().map(|_| (s, name)).map_err(|e| e.to_string())) {
+                Ok(ok) => {
+                    if reported_error {
+                        let _ = app.emit("audio-error", "");
+                    }
+                    break ok;
+                }
+                Err(e) => {
+                    if !reported_error {
+                        log::error!("audio capture failed, will retry: {e}");
+                        let _ = app.emit("audio-error", e);
+                        reported_error = true;
+                    }
+                    thread::sleep(Duration::from_secs(3));
+                }
             }
         };
-        if let Err(e) = _stream.play() {
-            let _ = app.emit("audio-error", e.to_string());
-            return;
-        }
 
         let mut level = 0.0f32;
         let mut last_level = 0.0f32;
+        let mut last_device_check_ms = now_ms();
         loop {
             // Recover automatically if Windows invalidates the loopback stream (headphone/Bluetooth switch).
             if STREAM_LOST.swap(false, Ordering::Relaxed) {
                 thread::sleep(Duration::from_millis(500));
-                if let Ok(next) = open_loopback(shared.clone()) {
+                if let Ok((next, name)) = open_loopback(shared.clone()) {
                     if next.play().is_ok() {
                         _stream = next;
+                        device_name = name;
                     }
                 }
             }
@@ -176,7 +185,25 @@ pub fn start(app: AppHandle) {
                 thread::sleep(Duration::from_millis(50));
                 continue;
             }
-            let silent = now_ms().saturating_sub(shared.last_audio_ms.load(Ordering::Relaxed)) > 200;
+            let now = now_ms();
+            let silent_for = now.saturating_sub(shared.last_audio_ms.load(Ordering::Relaxed));
+            let silent = silent_for > 200;
+
+            // Windows often stops delivering WASAPI loopback buffers silently when switching
+            // default output devices (speakers <-> Bluetooth/HDMI) without firing on_error.
+            if silent_for > 2000 && now.saturating_sub(last_device_check_ms) > 2000 {
+                last_device_check_ms = now;
+                let current_default = cpal::default_host().default_output_device().and_then(|d| d.name().ok());
+                if current_default.is_some() && current_default != device_name {
+                    if let Ok((next, name)) = open_loopback(shared.clone()) {
+                        if next.play().is_ok() {
+                            _stream = next;
+                            device_name = name;
+                        }
+                    }
+                }
+            }
+
             // Windows sends no loopback data during silence, so fade out ourselves.
             level = if silent { level * 0.9 } else { f32::from_bits(shared.level_bits.load(Ordering::Relaxed)) };
             let kick = shared.kick.swap(false, Ordering::Relaxed);

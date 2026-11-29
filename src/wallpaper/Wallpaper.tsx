@@ -8,7 +8,7 @@ import { usePalette } from "../lib/palette";
 import { LYRIC_FONTS, fontById } from "../lib/fonts";
 import { useSettings, type DisplayRole, type Settings } from "../lib/settings";
 import { timeWords, type TimedLine } from "../lib/wordTiming";
-import type { LyricLineNow, Lyrics, NowTrack, WsCmd, WsState } from "../lib/types";
+import type { LyricLineNow, Lyrics, NowTrack, Position, TrackInfo, WsCmd, WsState } from "../lib/types";
 import { Clock } from "../components/Clock";
 import { GlowCanvas } from "../components/GlowCanvas";
 import { Backdrop } from "../components/Backdrop";
@@ -131,7 +131,7 @@ function Scene({
           {track && lyrics.kind === "plain" && <p className="lyrics-note small">Only unsynced lyrics found</p>}
         </>
       )}
-      {settings.glow.visible && <GlowCanvas settings={settings.glow} palette={palette} />}
+      {settings.glow.visible && <GlowCanvas settings={settings.glow} palette={palette} playing={playing} />}
       {audioError && <p className="status">Glow can't hear the music: {audioError}</p>}
     </main>
   );
@@ -193,14 +193,28 @@ export function Wallpaper() {
         beat.level = b.level;
         if (b.kick) beat.flash = 1;
       },
-      onAudioError: setAudioError,
+      onAudioError: (msg) => setAudioError(msg || null),
     };
 
     let disposed = false;
     const offs: Array<() => void> = [];
     const keep = (off: () => void) => (disposed ? off() : offs.push(off));
-    if (inTauri) connectNative(handlers).then(keep);
-    else keep(connectDemo(handlers));
+    if (inTauri) {
+      connectNative(handlers).then((off) => {
+        keep(off);
+        if (disposed) return;
+        // Pull the latest cached SMTC track/position/lyrics immediately so songs already
+        // playing before WebView2 finished booting appear without waiting for the next change.
+        void call<{ track: TrackInfo | null; position: Position | null; lyrics: Lyrics | null }>("media_snapshot")
+          .then((snap) => {
+            if (disposed || !snap) return;
+            if (snap.track) c.onNativeTrack(snap.track);
+            if (snap.position) c.onNativePosition(snap.position);
+            if (snap.lyrics) c.onLyrics(snap.lyrics);
+          })
+          .catch(() => {});
+      });
+    } else keep(connectDemo(handlers));
     on<WsCmd>("ws-cmd", (cmd) => c.command(cmd)).then(keep);
     on<{ covered: boolean }>("visibility", (v) => setFramePaused(v.covered)).then(keep);
 

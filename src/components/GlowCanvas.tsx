@@ -182,11 +182,11 @@ function compile(gl: WebGLRenderingContext, type: number, source: string): WebGL
 /** Glow drawn at this fraction of screen resolution: it's soft, so 0.35 is plenty and saves the GPU. */
 const RENDER_SCALE = 0.35;
 
-export function GlowCanvas({ settings, palette }: { settings: Settings["glow"]; palette: string[] }) {
+export function GlowCanvas({ settings, palette, playing = true }: { settings: Settings["glow"]; palette: string[]; playing?: boolean }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [failed, setFailed] = useState(false);
-  const live = useRef({ settings, palette });
-  live.current = { settings, palette };
+  const live = useRef({ settings, palette, playing });
+  live.current = { settings, palette, playing };
 
   useEffect(() => {
     const el = canvas.current;
@@ -252,11 +252,14 @@ export function GlowCanvas({ settings, palette }: { settings: Settings["glow"]; 
     let kickTarget = 0;
     let kickOffset = 0;
     const draw = (now: number) => {
-      const { settings: s, palette: pal } = live.current;
+      const { settings: s, palette: pal, playing: isPlaying } = live.current;
       const { level, flash } = beat;
-      const isIdle = level < 0.01 && flash < 0.01;
-      // When nothing is playing, draw one frame per second
-      if (isIdle && now - lastDraw < 1000) return;
+      const isIdle = !isPlaying && level < 0.01 && flash < 0.01;
+      // Keep revolving Chase comets and moving Flame smooth; only drop to 1 fps when paused on static Smooth.
+      if (isIdle) {
+        const idleInterval = s.style === "smooth" ? 1000 : 66;
+        if (now - lastDraw < idleInterval) return;
+      }
       lastDraw = now;
 
       const dt = Math.min(100, now - lastNow);

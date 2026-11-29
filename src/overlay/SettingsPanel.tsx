@@ -534,7 +534,7 @@ export function SettingsPanel({
               )}
             </div>
             <p className="set-hint">Ctrl+Alt+Space opens search from anywhere. Quit from the Wallsong icon by the clock.</p>
-            <p className="set-hint">Wallsong {updateState?.currentVersion ?? "0.5.2"}</p>
+            <p className="set-hint">Wallsong {updateState?.currentVersion ?? "0.5.3"}</p>
           </>
         )}
       </div>

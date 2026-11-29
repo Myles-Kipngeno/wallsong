@@ -433,7 +433,7 @@ fn start_visibility_watch(app: AppHandle) {
     std::thread::spawn(move || {
         let mut last_covered: Option<bool> = None;
         loop {
-            std::thread::sleep(Duration::from_secs(1));
+            std::thread::sleep(Duration::from_millis(500));
             let mon_rect = monitors(&app).0.or_else(|| monitors(&app).1.into_iter().next()).map(|m| rect_of(&m));
             let covered = mon_rect.map(|r| desktop::is_monitor_covered(r)).unwrap_or(false);
 
@@ -444,6 +444,27 @@ fn start_visibility_watch(app: AppHandle) {
                 for label in mirror_labels() {
                     let _ = app.emit_to(&label, "visibility", json!({ "covered": covered }));
                 }
+            }
+        }
+    });
+}
+
+/// Ensures the wallpaper (and any secondary mirror windows) stay attached and layered
+/// behind desktop icons across Explorer refreshes, wallpaper changes, or sleep/wake.
+#[cfg(windows)]
+fn start_wallpaper_keeper(app: AppHandle) {
+    std::thread::spawn(move || loop {
+        std::thread::sleep(Duration::from_secs(2));
+        if let (Some(wallpaper), Some(main)) = (
+            app.get_webview_window("wallpaper"),
+            monitors(&app).0.or_else(|| monitors(&app).1.into_iter().next()),
+        ) {
+            desktop::ensure_behind_icons(&wallpaper, rect_of(&main));
+        }
+        let table = MIRROR_DISPLAYS.lock().map(|t| t.clone()).unwrap_or_default();
+        for (label, key) in table {
+            if let (Some(win), Some(m)) = (app.get_webview_window(&label), find_monitor(&app, &key)) {
+                desktop::ensure_behind_icons(&win, rect_of(&m));
             }
         }
     });
@@ -571,6 +592,20 @@ fn media_sessions() -> Value {
     #[cfg(not(windows))]
     {
         json!([])
+    }
+}
+
+/// Latest media track, position and lyrics snapshot so a freshly mounted window
+/// picks up an already-playing song immediately without missing startup events.
+#[tauri::command]
+fn media_snapshot() -> Value {
+    #[cfg(windows)]
+    {
+        json!(media::snapshot())
+    }
+    #[cfg(not(windows))]
+    {
+        json!({ "track": null, "position": null, "lyrics": null })
     }
 }
 
@@ -960,6 +995,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             media_control,
             media_sessions,
+            media_snapshot,
             yt_search,
             yt_suggest,
             yt_up_next,
@@ -1042,6 +1078,7 @@ pub fn run() {
                 audio::start(handle.clone());
                 shelf::start_battery_watch(handle.clone());
                 start_visibility_watch(handle.clone());
+                start_wallpaper_keeper(handle.clone());
             }
 
             #[cfg(not(windows))]

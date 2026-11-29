@@ -255,7 +255,8 @@ export class Controller {
     this.track = t
       ? { key: t.key, title: t.title, artists: [t.artist].filter(Boolean), album: t.album, durationMs: t.durationMs, artwork: t.artwork }
       : null;
-    if (!t && this.mode === "follow") this.mode = "idle";
+    if (t && this.mode === "idle") this.mode = "follow";
+    else if (!t && this.mode === "follow") this.mode = "idle";
     this.visual = null;
     this.changed();
   }

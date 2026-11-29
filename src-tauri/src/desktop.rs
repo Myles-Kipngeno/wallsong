@@ -19,7 +19,8 @@ use std::ffi::c_void;
 
 use tauri::WebviewWindow;
 use windows::core::{w, Interface, BOOL, BSTR, PCWSTR};
-use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
+use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
 use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoUninitialize, IDispatch, IServiceProvider, CLSCTX_ALL, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::Power::{SetThreadExecutionState, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED};
 use windows::Win32::System::Variant::VARIANT;
@@ -27,14 +28,15 @@ use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromRect, MonitorFro
 use windows::Win32::UI::Shell::{
     IShellBrowser, IShellDispatch2, IShellFolderViewDual, IShellView, IShellWindows, SHGetSetSettings, ShellWindows, CSIDL_DESKTOP, SHELLSTATEA,
     SID_STopLevelBrowser, SSF_HIDEICONS, SVGIO_BACKGROUND, SWC_DESKTOP, SWFO_NEEDDISPATCH,
-    SHQueryUserNotificationState, QUNS_BUSY, QUNS_RUNNING_D3D_FULL_SCREEN,
+    SHQueryUserNotificationState, QUNS_RUNNING_D3D_FULL_SCREEN,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, FindWindowExW, FindWindowW, GetClassNameW, GetCursorPos, GetForegroundWindow, GetSystemMetrics, GetWindow, GetWindowRect,
-    GetWindowThreadProcessId, IsIconic, IsWindowVisible, IsZoomed, SendMessageTimeoutW,
-    SetParent, SetWindowLongPtrW, SetWindowPos, ShowWindow, SystemParametersInfoW, GWLP_HWNDPARENT, GW_HWNDPREV, HWND_TOP,
-    SMTO_NORMAL, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SPIF_SENDCHANGE, SPI_GETDESKWALLPAPER, SPI_SETDESKWALLPAPER,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, SW_SHOW, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
+    EnumWindows, FindWindowExW, FindWindowW, GetClassNameW, GetCursorPos, GetForegroundWindow, GetParent, GetSystemMetrics, GetWindow,
+    GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindowVisible, IsZoomed, SendMessageTimeoutW,
+    SetLayeredWindowAttributes, SetParent, SetWindowLongPtrW, SetWindowPos, ShowWindow, SystemParametersInfoW, GWLP_HWNDPARENT,
+    GWL_EXSTYLE, GWL_STYLE, GW_HWNDPREV, HWND_TOP, LWA_ALPHA, SMTO_NORMAL, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SPIF_SENDCHANGE,
+    SPI_GETDESKWALLPAPER, SPI_SETDESKWALLPAPER, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
+    SW_HIDE, SW_SHOW, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WS_CHILD, WS_EX_LAYERED, WS_EX_NOREDIRECTIONBITMAP, WS_POPUP,
 };
 
 /// Undocumented Progman message that creates the WorkerW layer.
@@ -84,6 +86,13 @@ fn search_desktop() -> Found {
     found
 }
 
+struct DesktopLayer {
+    progman: HWND,
+    defview: Option<HWND>,
+    classic_worker: Option<HWND>,
+    raised: bool,
+}
+
 fn desktop_windows() -> Result<(HWND, Found), String> {
     unsafe {
         let progman = FindWindowW(w!("Progman"), PCWSTR::null())
@@ -99,21 +108,148 @@ fn desktop_windows() -> Result<(HWND, Found), String> {
     }
 }
 
+fn resolve_desktop_layer() -> Result<DesktopLayer, String> {
+    unsafe {
+        let progman = FindWindowW(w!("Progman"), PCWSTR::null())
+            .map_err(|e| format!("could not find the desktop (Progman): {e}"))?;
+        let mut result = 0usize;
+        SendMessageTimeoutW(progman, SPAWN_WORKERW, WPARAM(0xD), LPARAM(0x1), SMTO_NORMAL, 1000, Some(&mut result));
+        let found = search_desktop();
+        let defview_in_progman = FindWindowExW(Some(progman), None, w!("SHELLDLL_DefView"), PCWSTR::null()).ok();
+        let progman_ex = GetWindowLongPtrW(progman, GWL_EXSTYLE) as u32;
+        let raised = defview_in_progman.is_some()
+            && ((progman_ex & WS_EX_NOREDIRECTIONBITMAP.0) != 0 || found.layer.is_none());
+        if raised && FindWindowExW(Some(progman), None, w!("WorkerW"), PCWSTR::null()).is_err() {
+            // Ensure the background WorkerW child exists under Progman on 24H2/25H2.
+            let _ = SendMessageTimeoutW(progman, SPAWN_WORKERW, WPARAM(0), LPARAM(0), SMTO_NORMAL, 500, Some(&mut result));
+        }
+        Ok(DesktopLayer {
+            progman,
+            defview: defview_in_progman,
+            classic_worker: found.layer,
+            raised,
+        })
+    }
+}
+
 /// Puts a window behind the desktop icons, covering `rect` (physical screen pixels).
+///
+/// - On Windows 11 24H2/25H2 ("Raised Desktop", where `Progman` has `WS_EX_NOREDIRECTIONBITMAP`
+///   and holds `SHELLDLL_DefView` + `WorkerW` as child siblings), parenting directly into `Progman`
+///   with `WS_CHILD | WS_EX_LAYERED` and placing the window directly below `SHELLDLL_DefView`
+///   (above the system wallpaper `WorkerW`) is required so DWM actually composites WebView2.
+/// - On Windows 10 and Windows 11 <= 23H2, parents into the classic top-level `WorkerW`.
 pub fn attach_behind_icons(window: &WebviewWindow, rect: Rect) -> Result<(), String> {
     let ours = hwnd_of(window)?;
-    let (progman, found) = desktop_windows()?;
-    let layer = found.layer.unwrap_or(progman);
+    let dl = resolve_desktop_layer()?;
     unsafe {
-        SetParent(ours, Some(layer)).map_err(|e| format!("could not attach to the desktop: {e}"))?;
-        // Child coordinates are relative to the layer, which starts at the
-        // virtual screen's top-left corner (it can be negative with a monitor on the left).
         let vx = GetSystemMetrics(SM_XVIRTUALSCREEN);
         let vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
-        SetWindowPos(ours, None, rect.x - vx, rect.y - vy, rect.width, rect.height, SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW)
+        let x = rect.x - vx;
+        let y = rect.y - vy;
+
+        if dl.raised {
+            let style = GetWindowLongPtrW(ours, GWL_STYLE);
+            let next_style = (style & !(WS_POPUP.0 as isize)) | (WS_CHILD.0 as isize);
+            if next_style != style {
+                SetWindowLongPtrW(ours, GWL_STYLE, next_style);
+            }
+            let ex = GetWindowLongPtrW(ours, GWL_EXSTYLE);
+            if (ex & (WS_EX_LAYERED.0 as isize)) == 0 {
+                SetWindowLongPtrW(ours, GWL_EXSTYLE, ex | (WS_EX_LAYERED.0 as isize));
+            }
+            let _ = SetLayeredWindowAttributes(ours, COLORREF(0), 255, LWA_ALPHA);
+
+            SetParent(ours, Some(dl.progman)).map_err(|e| format!("could not attach to Progman: {e}"))?;
+            SetWindowPos(
+                ours,
+                dl.defview,
+                x,
+                y,
+                rect.width,
+                rect.height,
+                SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_FRAMECHANGED,
+            )
             .map_err(|e| format!("could not size the wallpaper: {e}"))?;
+
+            // Tell Tauri/Wry/WebView2 the window is visible (config starts with visible: false).
+            let _ = window.show();
+            if let Some(defview) = dl.defview {
+                let _ = SetWindowPos(
+                    ours,
+                    Some(defview),
+                    x,
+                    y,
+                    rect.width,
+                    rect.height,
+                    SWP_NOACTIVATE | SWP_FRAMECHANGED,
+                );
+            }
+        } else {
+            let layer = dl.classic_worker.unwrap_or(dl.progman);
+            SetParent(ours, Some(layer)).map_err(|e| format!("could not attach to the desktop: {e}"))?;
+            SetWindowPos(
+                ours,
+                None,
+                x,
+                y,
+                rect.width,
+                rect.height,
+                SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_FRAMECHANGED,
+            )
+            .map_err(|e| format!("could not size the wallpaper: {e}"))?;
+            let _ = window.show();
+        }
     }
     Ok(())
+}
+
+/// Returns true if `ours` sits below `defview` in the same parent's child Z-order.
+unsafe fn is_below_sibling(ours: HWND, target_above: HWND) -> bool {
+    let mut cur = ours;
+    for _ in 0..32 {
+        match GetWindow(cur, GW_HWNDPREV) {
+            Ok(prev) if !prev.is_invalid() => {
+                if prev == target_above {
+                    return true;
+                }
+                cur = prev;
+            }
+            _ => return false,
+        }
+    }
+    false
+}
+
+/// Cheap health check called periodically so Explorer restarts, wallpaper refreshes,
+/// or sleep/wake cannot hide or detach the wallpaper layer.
+pub fn ensure_behind_icons(window: &WebviewWindow, rect: Rect) {
+    let Ok(ours) = hwnd_of(window) else { return };
+    unsafe {
+        let Ok(progman) = FindWindowW(w!("Progman"), PCWSTR::null()) else { return };
+        let parent = GetParent(ours).unwrap_or_default();
+        let visible = IsWindowVisible(ours).as_bool();
+        let defview = FindWindowExW(Some(progman), None, w!("SHELLDLL_DefView"), PCWSTR::null()).ok();
+        let progman_ex = GetWindowLongPtrW(progman, GWL_EXSTYLE) as u32;
+
+        if let Some(defview) = defview {
+            if (progman_ex & WS_EX_NOREDIRECTIONBITMAP.0) != 0 || parent == progman {
+                let layered = (GetWindowLongPtrW(ours, GWL_EXSTYLE) & (WS_EX_LAYERED.0 as isize)) != 0;
+                let child_worker = FindWindowExW(Some(progman), None, w!("WorkerW"), PCWSTR::null()).ok();
+                let above_worker = child_worker.map_or(true, |w| !is_below_sibling(ours, w));
+                if visible && parent == progman && layered && is_below_sibling(ours, defview) && above_worker {
+                    return;
+                }
+                let _ = attach_behind_icons(window, rect);
+                return;
+            }
+        }
+
+        if visible && !parent.is_invalid() && IsWindowVisible(parent).as_bool() {
+            return;
+        }
+        let _ = attach_behind_icons(window, rect);
+    }
 }
 
 /// Makes the desktop own a window (so it survives Win+D), then slots it in
@@ -264,11 +400,14 @@ fn window_class_name(hwnd: HWND) -> String {
     }
 }
 
-/// True if `hwnd` is the Windows desktop shell window (Progman or Explorer's WorkerW),
-/// checked without sending messages or enumerating all top-level windows.
+/// True if `hwnd` is the Windows desktop shell or taskbar (Progman, Explorer's WorkerW,
+/// or taskbar/tray windows), checked without sending messages or enumerating all top-level windows.
 fn is_desktop_window(hwnd: HWND) -> bool {
     let class = window_class_name(hwnd);
-    if class == "Progman" {
+    if matches!(
+        class.as_str(),
+        "Progman" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" | "NotifyIconOverflowWindow"
+    ) {
         return true;
     }
     if class != "WorkerW" {
@@ -291,14 +430,15 @@ fn is_desktop_window(hwnd: HWND) -> bool {
     false
 }
 
-/// Returns true if the wallpaper monitor is covered by a fullscreen/busy notification
-/// or by a foreground window that covers the whole monitor or its work area (e.g. a
-/// maximised browser), excluding the desktop and Wallsong windows.
+/// Returns true if the wallpaper monitor is covered by an exclusive fullscreen 3D app
+/// or by a non-cloaked foreground window that covers the whole monitor or its work area
+/// (e.g. a maximised browser), excluding the desktop, taskbar, and Wallsong windows.
 pub fn is_monitor_covered(mon: Rect) -> bool {
     unsafe {
-        // 1. Check SHQueryUserNotificationState (fullscreen 3D game or busy state)
+        // 1. Check SHQueryUserNotificationState for exclusive fullscreen 3D games only
+        //    (avoid QUNS_BUSY, which triggers on other-monitor fullscreen and snipping/shell states).
         if let Ok(state) = SHQueryUserNotificationState() {
-            if state == QUNS_RUNNING_D3D_FULL_SCREEN || state == QUNS_BUSY {
+            if state == QUNS_RUNNING_D3D_FULL_SCREEN {
                 return true;
             }
         }
@@ -306,6 +446,18 @@ pub fn is_monitor_covered(mon: Rect) -> bool {
         // 2. Check foreground window
         let fg = GetForegroundWindow();
         if fg.is_invalid() || !IsWindowVisible(fg).as_bool() || IsIconic(fg).as_bool() {
+            return false;
+        }
+
+        // Ignore cloaked Windows 11 UWP/shell windows that report visible while hidden.
+        let mut cloaked: u32 = 0;
+        let _ = DwmGetWindowAttribute(
+            fg,
+            DWMWA_CLOAKED,
+            &mut cloaked as *mut _ as *mut c_void,
+            std::mem::size_of::<u32>() as u32,
+        );
+        if cloaked != 0 {
             return false;
         }
 

@@ -6,7 +6,7 @@
 //! state, with a 250 ms park timeout to smooth timeline extrapolation.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -61,11 +61,44 @@ fn priority(source: &str) -> u8 {
 
 /// The app you chose to follow in the source menu (its Windows app id), or None for automatic.
 static PINNED: Mutex<Option<String>> = Mutex::new(None);
+/// Handle to the SMTC worker thread so UI actions can wake it immediately.
+static MEDIA_WORKER: OnceLock<thread::Thread> = OnceLock::new();
+/// Latest emitted media state so windows that finish loading after startup don't miss the current song.
+static LAST_TRACK: Mutex<Option<TrackInfo>> = Mutex::new(None);
+static LAST_POSITION: Mutex<Option<Position>> = Mutex::new(None);
+static LAST_LYRICS: Mutex<Option<lyrics::Lyrics>> = Mutex::new(None);
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MediaSnapshot {
+    pub track: Option<TrackInfo>,
+    pub position: Option<Position>,
+    pub lyrics: Option<lyrics::Lyrics>,
+}
+
+pub fn wake() {
+    if let Some(t) = MEDIA_WORKER.get() {
+        t.unpark();
+    }
+}
+
+pub fn snapshot() -> MediaSnapshot {
+    let track = LAST_TRACK.lock().ok().and_then(|g| g.clone());
+    let position = LAST_POSITION.lock().ok().and_then(|g| g.clone());
+    let lyrics = LAST_LYRICS.lock().ok().and_then(|g| g.clone());
+    if track.is_none() {
+        PROPS_DIRTY.store(true, Ordering::Release);
+        wake();
+    }
+    MediaSnapshot { track, position, lyrics }
+}
 
 pub fn set_pinned(source: Option<String>) {
     if let Ok(mut pinned) = PINNED.lock() {
         *pinned = source.filter(|s| !s.is_empty());
     }
+    PROPS_DIRTY.store(true, Ordering::Release);
+    wake();
 }
 
 /// The latest list of apps, for windows that open after it was last sent.
@@ -259,6 +292,7 @@ impl SessionSubs {
         let w2 = worker.clone();
         let playback_tok = session
             .PlaybackInfoChanged(&TypedEventHandler::new(move |_, _| {
+                PROPS_DIRTY.store(true, Ordering::Release);
                 w2.unpark();
                 Ok(())
             }))
@@ -299,6 +333,7 @@ pub fn start(app: AppHandle) {
         };
 
         let worker = thread::current();
+        let _ = MEDIA_WORKER.set(worker.clone());
         let w_sess = worker.clone();
         let _sess_tok = manager.SessionsChanged(&TypedEventHandler::new(move |_, _| {
             PROPS_DIRTY.store(true, Ordering::Release);
@@ -320,19 +355,8 @@ pub fn start(app: AppHandle) {
         let mut tick = 0u32;
 
         loop {
-            // The source menu's list of apps, once every 5 seconds (20 ticks), only when it changes.
-            tick = tick.wrapping_add(1);
-            if tick % 20 == 1 {
-                let sessions = list_sessions(&manager);
-                if sessions != last_sessions {
-                    let _ = app.emit("sessions", &sessions);
-                    if let Ok(mut store) = SESSIONS.lock() {
-                        *store = sessions.clone();
-                    }
-                    last_sessions = sessions;
-                }
-            }
-
+            // Poll the active media session FIRST so already-playing songs surface immediately
+            // without waiting behind COM IPC calls on idle sessions.
             if let Some(session) = pick_session(&manager) {
                 let sid = session.SourceAppUserModelId().map(|h| h.to_string()).unwrap_or_default();
                 if subs.as_ref().map(|s| s.id != sid).unwrap_or(true) {
@@ -343,6 +367,7 @@ pub fn start(app: AppHandle) {
 
                 if let Some((state, fresh_props)) = poll(&session) {
                     let changed = current.as_ref().map(|t| t.key != state.key).unwrap_or(true);
+                    clock.set_playing(state.playing);
                     if changed {
                         artwork_tries = 0;
                         clock.reset(state.playing);
@@ -355,8 +380,22 @@ pub fn start(app: AppHandle) {
                             source: state.source.clone(),
                             artwork: None,
                         };
-                        // Emit track & start lyrics fetch BEFORE blocking on WinRT artwork stream IPC.
+                        let position_ms = state.position_ms.unwrap_or_else(|| clock.now());
+                        let pos = Position { position_ms, playing: state.playing, sampled_at_ms: now_ms() };
+
+                        if let Ok(mut g) = LAST_TRACK.lock() {
+                            *g = Some(track.clone());
+                        }
+                        if let Ok(mut g) = LAST_POSITION.lock() {
+                            *g = Some(pos.clone());
+                        }
+                        if let Ok(mut g) = LAST_LYRICS.lock() {
+                            *g = None;
+                        }
+
+                        // Emit track, position & start lyrics fetch BEFORE blocking on WinRT artwork IPC.
                         let _ = app.emit("track", Some(&track));
+                        let _ = app.emit("position", &pos);
                         fetch_lyrics(&app, &track);
 
                         let artwork = fresh_props
@@ -365,38 +404,78 @@ pub fn start(app: AppHandle) {
                             .or_else(|| session.TryGetMediaPropertiesAsync().and_then(|op| op.get()).ok().and_then(|p| read_artwork(&p)));
                         if artwork.is_some() {
                             track.artwork = artwork;
+                            if let Ok(mut g) = LAST_TRACK.lock() {
+                                *g = Some(track.clone());
+                            }
                             let _ = app.emit("track", Some(&track));
                         }
                         current = Some(track);
-                    } else if let Some(track) = current.as_mut() {
-                        if track.artwork.is_none() && artwork_tries < ARTWORK_RETRIES {
-                            artwork_tries += 1;
-                            let artwork = fresh_props
-                                .as_ref()
-                                .and_then(read_artwork)
-                                .or_else(|| session.TryGetMediaPropertiesAsync().and_then(|op| op.get()).ok().and_then(|p| read_artwork(&p)));
-                            if artwork.is_some() {
-                                track.artwork = artwork;
-                                let _ = app.emit("track", Some(&*track));
+                    } else {
+                        let position_ms = state.position_ms.unwrap_or_else(|| clock.now());
+                        let pos = Position { position_ms, playing: state.playing, sampled_at_ms: now_ms() };
+                        if let Ok(mut g) = LAST_POSITION.lock() {
+                            *g = Some(pos.clone());
+                        }
+                        let _ = app.emit("position", &pos);
+
+                        if let Some(track) = current.as_mut() {
+                            if track.artwork.is_none() && artwork_tries < ARTWORK_RETRIES {
+                                artwork_tries += 1;
+                                let artwork = fresh_props
+                                    .as_ref()
+                                    .and_then(read_artwork)
+                                    .or_else(|| session.TryGetMediaPropertiesAsync().and_then(|op| op.get()).ok().and_then(|p| read_artwork(&p)));
+                                if artwork.is_some() {
+                                    track.artwork = artwork;
+                                    if let Ok(mut g) = LAST_TRACK.lock() {
+                                        *g = Some(track.clone());
+                                    }
+                                    let _ = app.emit("track", Some(&*track));
+                                }
                             }
                         }
                     }
-
-                    clock.set_playing(state.playing);
-                    let position_ms = state.position_ms.unwrap_or_else(|| clock.now());
-                    let _ = app.emit(
-                        "position",
-                        Position { position_ms, playing: state.playing, sampled_at_ms: now_ms() },
-                    );
                 } else if current.take().is_some() {
+                    if let Ok(mut g) = LAST_TRACK.lock() {
+                        *g = None;
+                    }
+                    if let Ok(mut g) = LAST_POSITION.lock() {
+                        *g = None;
+                    }
+                    if let Ok(mut g) = LAST_LYRICS.lock() {
+                        *g = None;
+                    }
                     let _ = app.emit("track", Option::<TrackInfo>::None);
                 }
             } else {
                 subs = None;
                 if current.take().is_some() {
+                    if let Ok(mut g) = LAST_TRACK.lock() {
+                        *g = None;
+                    }
+                    if let Ok(mut g) = LAST_POSITION.lock() {
+                        *g = None;
+                    }
+                    if let Ok(mut g) = LAST_LYRICS.lock() {
+                        *g = None;
+                    }
                     let _ = app.emit("track", Option::<TrackInfo>::None);
                 }
             }
+
+            // Refresh the source menu's app list after emitting the active track, once every ~5 s.
+            tick = tick.wrapping_add(1);
+            if tick % 20 == 1 {
+                let sessions = list_sessions(&manager);
+                if sessions != last_sessions {
+                    let _ = app.emit("sessions", &sessions);
+                    if let Ok(mut store) = SESSIONS.lock() {
+                        *store = sessions.clone();
+                    }
+                    last_sessions = sessions;
+                }
+            }
+
             thread::park_timeout(POLL);
         }
     });
@@ -421,6 +500,8 @@ struct CachedMediaProps {
     artist: String,
     album: String,
     duration_ms: u64,
+    last_playing: bool,
+    last_position_ms: Option<u64>,
     last_fetched_ms: u64,
 }
 
@@ -449,14 +530,26 @@ fn poll(session: &Session) -> Option<(State, Option<MediaProperties>)> {
         Some((reported + drift).min(end_ms))
     };
 
-    let dirty = PROPS_DIRTY.swap(false, Ordering::AcqRel);
+    let mut dirty = PROPS_DIRTY.swap(false, Ordering::AcqRel);
     let mut fresh_props: Option<MediaProperties> = None;
     let (title, artist, album) = {
         let mut guard = CACHED_PROPS.lock().ok();
         let now = now_ms();
-        // Browser streams with end_ms == 0 still refresh quickly if dirty wasn't signalled;
-        // once MediaPropertiesChanged arrives, PROPS_DIRTY bypasses the cache immediately.
-        let max_age = if end_ms == 0 { 750 } else { 10_000 };
+        // Refresh quickly (<= 1s) even if Chromium skips MediaPropertiesChanged, and invalidate
+        // immediately on play-state transitions or a backward jump to the start of a new song.
+        if let Some(Some(prev)) = guard.as_ref().map(|g| g.as_ref()) {
+            if prev.session_id == source {
+                let resumed = !prev.last_playing && playing;
+                let jumped_to_start = match (prev.last_position_ms, position_ms) {
+                    (Some(old_p), Some(new_p)) => old_p > 5_000 && new_p < 3_000,
+                    _ => false,
+                };
+                if resumed || jumped_to_start {
+                    dirty = true;
+                }
+            }
+        }
+        let max_age = if end_ms == 0 { 500 } else { 1_000 };
         let reuse = (!dirty).then(|| {
             guard.as_ref().and_then(|c| c.as_ref()).filter(|c| {
                 c.session_id == source && c.duration_ms == end_ms && now.saturating_sub(c.last_fetched_ms) < max_age
@@ -464,7 +557,14 @@ fn poll(session: &Session) -> Option<(State, Option<MediaProperties>)> {
         }).flatten();
 
         if let Some(c) = reuse {
-            (c.title.clone(), c.artist.clone(), c.album.clone())
+            let res = (c.title.clone(), c.artist.clone(), c.album.clone());
+            if let Some(ref mut g) = guard {
+                if let Some(cached) = g.as_mut() {
+                    cached.last_playing = playing;
+                    cached.last_position_ms = position_ms;
+                }
+            }
+            res
         } else {
             let props = session.TryGetMediaPropertiesAsync().ok()?.get().ok()?;
             let title = props.Title().ok()?.to_string();
@@ -480,6 +580,8 @@ fn poll(session: &Session) -> Option<(State, Option<MediaProperties>)> {
                     artist: artist.clone(),
                     album: album.clone(),
                     duration_ms: end_ms,
+                    last_playing: playing,
+                    last_position_ms: position_ms,
                     last_fetched_ms: now,
                 });
             }
@@ -513,7 +615,13 @@ fn fetch_lyrics(app: &AppHandle, track: &TrackInfo) {
     let (key, album, duration_ms) = (track.key.clone(), track.album.clone(), track.duration_ms);
     tauri::async_runtime::spawn(async move {
         let found = lyrics::fetch(&key, &title, &artist, &album, duration_ms).await;
-        let payload = found.unwrap_or(lyrics::Lyrics { track_key: key, synced: None, plain: None, instrumental: false });
+        let payload = found.unwrap_or(lyrics::Lyrics { track_key: key.clone(), synced: None, plain: None, instrumental: false });
+        if let Ok(mut g) = LAST_LYRICS.lock() {
+            let still_same = LAST_TRACK.lock().ok().and_then(|t| t.as_ref().map(|x| x.key == key)).unwrap_or(false);
+            if still_same {
+                *g = Some(payload.clone());
+            }
+        }
         let _ = app.emit("lyrics", payload);
     });
 }
