@@ -132,6 +132,14 @@ fn resolve_desktop_layer() -> Result<DesktopLayer, String> {
     }
 }
 
+fn write_attach_log(msg: &str) {
+    if let Ok(appdata) = std::env::var("APPDATA") {
+        let dir = std::path::PathBuf::from(appdata).join("app.wallsong.desktop");
+        let _ = std::fs::create_dir_all(&dir);
+        let _ = std::fs::write(dir.join("startup.log"), msg);
+    }
+}
+
 /// Puts a window behind the desktop icons, covering `rect` (physical screen pixels).
 ///
 /// - On Windows 11 24H2/25H2 ("Raised Desktop", where `Progman` has `WS_EX_NOREDIRECTIONBITMAP`
@@ -147,18 +155,21 @@ pub fn attach_behind_icons(window: &WebviewWindow, rect: Rect) -> Result<(), Str
         let vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
         let x = rect.x - vx;
         let y = rect.y - vy;
+        let was_visible = IsWindowVisible(ours).as_bool();
+        let progman_ex = GetWindowLongPtrW(dl.progman, GWL_EXSTYLE) as u32;
 
         if dl.raised {
-            let style = GetWindowLongPtrW(ours, GWL_STYLE);
-            let next_style = (style & !(WS_POPUP.0 as isize)) | (WS_CHILD.0 as isize);
-            if next_style != style {
-                SetWindowLongPtrW(ours, GWL_STYLE, next_style);
-            }
             let ex = GetWindowLongPtrW(ours, GWL_EXSTYLE);
             if (ex & (WS_EX_LAYERED.0 as isize)) == 0 {
                 SetWindowLongPtrW(ours, GWL_EXSTYLE, ex | (WS_EX_LAYERED.0 as isize));
             }
             let _ = SetLayeredWindowAttributes(ours, COLORREF(0), 255, LWA_ALPHA);
+
+            let style = GetWindowLongPtrW(ours, GWL_STYLE);
+            let next_style = (style & !(WS_POPUP.0 as isize)) | (WS_CHILD.0 as isize);
+            if next_style != style {
+                SetWindowLongPtrW(ours, GWL_STYLE, next_style);
+            }
 
             SetParent(ours, Some(dl.progman)).map_err(|e| format!("could not attach to Progman: {e}"))?;
             SetWindowPos(
@@ -172,8 +183,10 @@ pub fn attach_behind_icons(window: &WebviewWindow, rect: Rect) -> Result<(), Str
             )
             .map_err(|e| format!("could not size the wallpaper: {e}"))?;
 
-            // Tell Tauri/Wry/WebView2 the window is visible (config starts with visible: false).
-            let _ = window.show();
+            // Tell Tauri/Wry/WebView2 the window is visible once (config starts with visible: false).
+            if !was_visible {
+                let _ = window.show();
+            }
             if let Some(defview) = dl.defview {
                 let _ = SetWindowPos(
                     ours,
@@ -198,13 +211,48 @@ pub fn attach_behind_icons(window: &WebviewWindow, rect: Rect) -> Result<(), Str
                 SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_FRAMECHANGED,
             )
             .map_err(|e| format!("could not size the wallpaper: {e}"))?;
-            let _ = window.show();
+            if !was_visible {
+                let _ = window.show();
+            }
         }
+
+        let after_parent = GetParent(ours).unwrap_or_default();
+        let after_vis = IsWindowVisible(ours).as_bool();
+        let after_style = GetWindowLongPtrW(ours, GWL_STYLE);
+        let after_ex = GetWindowLongPtrW(ours, GWL_EXSTYLE);
+        let mut after_rect = RECT::default();
+        let _ = GetWindowRect(ours, &mut after_rect);
+        let child_worker = dl
+            .defview
+            .and_then(|dv| FindWindowExW(Some(dl.progman), Some(dv), w!("WorkerW"), PCWSTR::null()).ok());
+        write_attach_log(&format!(
+            "label={} raised={} progman=0x{:X} progman_ex=0x{:X} defview={:?} child_worker={:?} classic_worker={:?}\nours=0x{:X} parent=0x{:X} vis={} style=0x{:X} ex=0x{:X} target=({},{},{}x{}) rect=({},{},{}x{})\n",
+            window.label(),
+            dl.raised,
+            dl.progman.0 as usize,
+            progman_ex,
+            dl.defview.map(|h| format!("0x{:X}", h.0 as usize)),
+            child_worker.map(|h| format!("0x{:X}", h.0 as usize)),
+            dl.classic_worker.map(|h| format!("0x{:X}", h.0 as usize)),
+            ours.0 as usize,
+            after_parent.0 as usize,
+            after_vis,
+            after_style,
+            after_ex,
+            x,
+            y,
+            rect.width,
+            rect.height,
+            after_rect.left,
+            after_rect.top,
+            after_rect.right - after_rect.left,
+            after_rect.bottom - after_rect.top,
+        ));
     }
     Ok(())
 }
 
-/// Returns true if `ours` sits below `defview` in the same parent's child Z-order.
+/// Returns true if `ours` sits below `target_above` in the same parent's child Z-order.
 unsafe fn is_below_sibling(ours: HWND, target_above: HWND) -> bool {
     let mut cur = ours;
     for _ in 0..32 {
@@ -235,7 +283,8 @@ pub fn ensure_behind_icons(window: &WebviewWindow, rect: Rect) {
         if let Some(defview) = defview {
             if (progman_ex & WS_EX_NOREDIRECTIONBITMAP.0) != 0 || parent == progman {
                 let layered = (GetWindowLongPtrW(ours, GWL_EXSTYLE) & (WS_EX_LAYERED.0 as isize)) != 0;
-                let child_worker = FindWindowExW(Some(progman), None, w!("WorkerW"), PCWSTR::null()).ok();
+                // Only check for a background WorkerW that sits *after* SHELLDLL_DefView.
+                let child_worker = FindWindowExW(Some(progman), Some(defview), w!("WorkerW"), PCWSTR::null()).ok();
                 let above_worker = child_worker.map_or(true, |w| !is_below_sibling(ours, w));
                 if visible && parent == progman && layered && is_below_sibling(ours, defview) && above_worker {
                     return;

@@ -14,7 +14,10 @@ export function Clock({ settings }: { settings: Settings["clock"] }) {
   const clockRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    const id = setInterval(() => setNow(new Date()), 1000);
+    const id = setInterval(() => {
+      const next = new Date();
+      setNow((prev) => (prev.getMinutes() === next.getMinutes() && prev.getHours() === next.getHours() ? prev : next));
+    }, 1000);
     return () => clearInterval(id);
   }, []);
 

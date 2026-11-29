@@ -140,6 +140,10 @@ export class Controller {
       }
     }
 
+    if (this.mode === "idle" && !playing && this.sleepAt === null && !this.lastBroadcastPlaying) {
+      return;
+    }
+
     this.broadcast();
   }
 

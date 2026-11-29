@@ -1,6 +1,6 @@
 [package]
 name = "wallsong"
-version = "0.5.3"
+version = "0.5.4"
 description = "Wallsong: your desktop, on the beat"
 edition = "2021"
 

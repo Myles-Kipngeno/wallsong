@@ -38,13 +38,11 @@ html, body, #root {
 
 .backdrop-art {
   position: absolute;
-  inset: -10%;
-  width: 120%;
-  height: 120%;
+  inset: -4%;
+  width: 108%;
+  height: 108%;
   object-fit: cover;
-  filter: blur(60px) saturate(1.35) brightness(0.5);
-  transform: scale(1.15);
-  animation: drift 40s ease-in-out infinite alternate, fade-in 1.2s ease-out;
+  animation: fade-in 900ms ease-out;
 }
 
 .backdrop-shade {

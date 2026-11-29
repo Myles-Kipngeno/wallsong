@@ -58,26 +58,44 @@ export const NowPlayingTile = memo(function NowPlayingTile({
   const timeCurRef = useRef<HTMLSpanElement>(null);
   const timeDurRef = useRef<HTMLSpanElement>(null);
 
+  const playing = !!ws?.playing;
+
+  // Only drive the progress animation loop while audio is actively playing so idle overlay uses 0% GPU/CPU.
   useEffect(() => {
-    return subscribeFrame(() => {
+    const syncOnce = () => {
+      const state = getWsState();
+      const dur = state?.track?.durationMs ?? 0;
+      const pos = livePosition(state);
+      if (barRef.current && dur > 0) {
+        const p = Math.min(1, pos / dur);
+        barRef.current.style.transform = `scaleX(${p.toFixed(4)})`;
+      }
+      if (timeCurRef.current) timeCurRef.current.textContent = formatTime(pos);
+      if (timeDurRef.current) timeDurRef.current.textContent = formatTime(dur);
+    };
+    syncOnce();
+    if (!playing || durationMs <= 0) return;
+
+    const unsubBar = subscribeFrame(() => {
       const state = getWsState();
       const dur = state?.track?.durationMs ?? 0;
       if (barRef.current && dur > 0) {
         const p = Math.min(1, livePosition(state) / dur);
         barRef.current.style.transform = `scaleX(${p.toFixed(4)})`;
       }
-    }, 30);
-  }, []);
-
-  useEffect(() => {
-    return subscribeFrame(() => {
+    }, 20);
+    const unsubText = subscribeFrame(() => {
       const state = getWsState();
       const dur = state?.track?.durationMs ?? 0;
       const pos = livePosition(state);
       if (timeCurRef.current) timeCurRef.current.textContent = formatTime(pos);
       if (timeDurRef.current) timeDurRef.current.textContent = formatTime(dur);
-    }, 4);
-  }, []);
+    }, 2);
+    return () => {
+      unsubBar();
+      unsubText();
+    };
+  }, [playing, durationMs, ws?.positionMs, ws?.track?.key]);
 
   // The tile's own click does nothing: each part handles its click and keeps it.
   const button = (fn: () => void) => (e: React.MouseEvent) => {

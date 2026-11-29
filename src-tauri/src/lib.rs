@@ -35,7 +35,7 @@ mod media;
 mod shelf;
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
@@ -52,6 +52,8 @@ const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreen
 
 /// Parts of the control layer that catch the mouse, in physical screen pixels.
 static HIT_REGIONS: Mutex<Vec<(f64, f64, f64, f64)>> = Mutex::new(Vec::new());
+/// Bumped whenever HIT_REGIONS changes so hit-testing skips work when the cursor is idle.
+static HIT_REGIONS_REV: AtomicU64 = AtomicU64::new(0);
 /// Keep-awake is on in Settings, and music is playing.
 static KEEP_AWAKE: AtomicBool = AtomicBool::new(false);
 static PLAYING: AtomicBool = AtomicBool::new(false);
@@ -393,25 +395,34 @@ fn show_overlay(app: &AppHandle, event: &str) {
 fn start_hit_testing(app: AppHandle) {
     std::thread::spawn(move || {
         let mut interactive: Option<bool> = None;
+        let mut last_cursor: Option<(i32, i32)> = None;
+        let mut last_rev = u64::MAX;
         loop {
-            std::thread::sleep(Duration::from_millis(30));
-            let Some(overlay) = app.get_webview_window("overlay") else { continue };
             #[cfg(windows)]
             let cursor = desktop::cursor();
             #[cfg(not(windows))]
             let cursor: Option<(i32, i32)> = None;
-            let inside = match cursor {
-                Some((x, y)) => {
-                    let (x, y) = (x as f64, y as f64);
-                    HIT_REGIONS.lock().map(|r| r.iter().any(|(l, t, w, h)| x >= *l && x < l + w && y >= *t && y < t + h)).unwrap_or(false)
+            let rev = HIT_REGIONS_REV.load(Ordering::Acquire);
+            let moved = cursor != last_cursor;
+            if moved || rev != last_rev {
+                last_cursor = cursor;
+                last_rev = rev;
+                if let Some(overlay) = app.get_webview_window("overlay") {
+                    let inside = match cursor {
+                        Some((x, y)) => {
+                            let (x, y) = (x as f64, y as f64);
+                            HIT_REGIONS.lock().map(|r| r.iter().any(|(l, t, w, h)| x >= *l && x < l + w && y >= *t && y < t + h)).unwrap_or(false)
+                        }
+                        // Without a cursor position (other OS), keep the layer clickable.
+                        None => true,
+                    };
+                    if interactive != Some(inside) {
+                        let _ = overlay.set_ignore_cursor_events(!inside);
+                        interactive = Some(inside);
+                    }
                 }
-                // Without a cursor position (other OS), keep the layer clickable.
-                None => true,
-            };
-            if interactive != Some(inside) {
-                let _ = overlay.set_ignore_cursor_events(!inside);
-                interactive = Some(inside);
             }
+            std::thread::sleep(Duration::from_millis(if moved { 33 } else { 75 }));
         }
     });
 }
@@ -432,17 +443,24 @@ fn start_keep_awake() {
 fn start_visibility_watch(app: AppHandle) {
     std::thread::spawn(move || {
         let mut last_covered: Option<bool> = None;
+        let mut cached_rect: Option<desktop::Rect> = None;
+        let mut ticks = 0u32;
         loop {
             std::thread::sleep(Duration::from_millis(500));
-            let mon_rect = monitors(&app).0.or_else(|| monitors(&app).1.into_iter().next()).map(|m| rect_of(&m));
-            let covered = mon_rect.map(|r| desktop::is_monitor_covered(r)).unwrap_or(false);
+            if cached_rect.is_none() || ticks % 20 == 0 {
+                cached_rect = monitors(&app).0.or_else(|| monitors(&app).1.into_iter().next()).map(|m| rect_of(&m));
+            }
+            ticks = ticks.wrapping_add(1);
+            let covered = cached_rect.map(|r| desktop::is_monitor_covered(r)).unwrap_or(false);
 
             if last_covered != Some(covered) {
                 last_covered = Some(covered);
                 audio::set_covered(covered);
-                let _ = app.emit_to("wallpaper", "visibility", json!({ "covered": covered }));
+                let payload = json!({ "covered": covered });
+                let _ = app.emit_to("wallpaper", "visibility", payload.clone());
+                let _ = app.emit_to("overlay", "visibility", payload.clone());
                 for label in mirror_labels() {
-                    let _ = app.emit_to(&label, "visibility", json!({ "covered": covered }));
+                    let _ = app.emit_to(&label, "visibility", payload.clone());
                 }
             }
         }
@@ -454,7 +472,7 @@ fn start_visibility_watch(app: AppHandle) {
 #[cfg(windows)]
 fn start_wallpaper_keeper(app: AppHandle) {
     std::thread::spawn(move || loop {
-        std::thread::sleep(Duration::from_secs(2));
+        std::thread::sleep(Duration::from_secs(3));
         if let (Some(wallpaper), Some(main)) = (
             app.get_webview_window("wallpaper"),
             monitors(&app).0.or_else(|| monitors(&app).1.into_iter().next()),
@@ -736,6 +754,7 @@ fn overlay_regions(window: WebviewWindow, rects: Vec<[f64; 4]>) -> Result<(), St
         .map(|[x, y, w, h]| (origin.x as f64 + x * scale, origin.y as f64 + y * scale, w * scale, h * scale))
         .collect();
     *HIT_REGIONS.lock().map_err(|_| "regions locked")? = physical;
+    HIT_REGIONS_REV.fetch_add(1, Ordering::Release);
     Ok(())
 }
 

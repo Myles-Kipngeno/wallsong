@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { call, on } from "../lib/bus";
+import { setFramePaused } from "../lib/frame";
 import { inTauri } from "../lib/native";
 import { usePalette } from "../lib/palette";
 import { saveSettings, useSettings, type DockItem } from "../lib/settings";
@@ -218,6 +219,7 @@ export default function Overlay() {
     on("open-search", openSearch).then(keep);
     on("open-settings", () => openSettings()).then(keep);
     on("open-updates", () => openSettings("general")).then(keep);
+    on<{ covered: boolean }>("visibility", (v) => setFramePaused(v.covered)).then(keep);
     return () => {
       disposed = true;
       offs.forEach((o) => o());

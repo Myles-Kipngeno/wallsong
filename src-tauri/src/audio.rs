@@ -220,7 +220,7 @@ pub fn start(app: AppHandle) {
                         let _ = app.emit_to(&label, "beat", beat.clone());
                     }
                 }
-                thread::sleep(EMIT_EVERY);
+                thread::sleep(Duration::from_millis(150));
                 continue;
             }
             let level_diff = (level - last_level).abs();

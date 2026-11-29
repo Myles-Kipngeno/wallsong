@@ -38,15 +38,15 @@ function useBeatLoop() {
     return subscribeFrame((_now, dt) => {
       beat.flash = Math.max(0, beat.flash - dt / 220); // kick flash fades in ~220 ms
       beat.angle = (beat.angle + dt * (0.006 + beat.level * 0.03)) % 360;
-    });
+    }, 30);
   }, []);
 }
 
 /** How often the line being sung is checked for the player card (it only sends when it changes). */
-const LYRIC_LINE_CHECK_MS = 100;
+const LYRIC_LINE_CHECK_MS = 120;
 
 /** Tells the player card which lyric line is being sung, whenever it changes ("ws-lyric-line"). */
-function useLyricLineBroadcast(lyrics: LyricsState, timeMs: () => number) {
+function useLyricLineBroadcast(lyrics: LyricsState, timeMs: () => number, playing: boolean) {
   useEffect(() => {
     let last: LyricLineNow = { index: -2, text: "" };
     const lines = lyrics.kind === "synced" ? lyrics.lines : [];
@@ -57,17 +57,17 @@ function useLyricLineBroadcast(lyrics: LyricsState, timeMs: () => number) {
       send<LyricLineNow>("ws-lyric-line", last);
     };
     tick();
-    const id = setInterval(tick, LYRIC_LINE_CHECK_MS);
+    const id = lines.length > 0 && playing ? setInterval(tick, LYRIC_LINE_CHECK_MS) : null;
     // A window that opens mid-line asks with "hello": tell it straight away.
     let off: (() => void) | undefined;
     let disposed = false;
     on<WsCmd>("ws-cmd", (cmd) => cmd.type === "hello" && send<LyricLineNow>("ws-lyric-line", last)).then((u) => (disposed ? u() : (off = u)));
     return () => {
       disposed = true;
-      clearInterval(id);
+      if (id !== null) clearInterval(id);
       off?.();
     };
-  }, [lyrics, timeMs]);
+  }, [lyrics, timeMs, playing]);
 }
 
 /** Everything drawn on the wallpaper, the same on the main screen and mirrors. */
@@ -236,7 +236,7 @@ export function Wallpaper() {
     return c ? c.positionMs() + c.offsetMs() + LYRIC_LEAD_MS : 0;
   }, []);
 
-  useLyricLineBroadcast(lyrics, timeMs);
+  useLyricLineBroadcast(lyrics, timeMs, playing);
 
   const role = (displayKey && settings.displays[displayKey]) || "all";
   return (

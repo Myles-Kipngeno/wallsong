@@ -28,7 +28,10 @@ use crate::meta::{self, Position, TrackInfo};
 
 /// 100 ns ticks between 1601-01-01 (Windows epoch) and 1970-01-01 (Unix epoch).
 const EPOCH_GAP_TICKS: i64 = 116_444_736_000_000_000;
-const POLL: Duration = Duration::from_millis(250);
+/// Park timeout while a song is actively playing (WinRT events wake immediately on changes).
+const POLL_ACTIVE: Duration = Duration::from_millis(500);
+/// Park timeout while paused or idle (WinRT events still wake immediately when playback starts).
+const POLL_IDLE: Duration = Duration::from_millis(1500);
 /// Artwork often arrives a moment after the song changes; retry this many polls.
 const ARTWORK_RETRIES: u8 = 12;
 
@@ -352,9 +355,11 @@ pub fn start(app: AppHandle) {
         let mut artwork_tries = 0u8;
         let mut clock = LocalClock::default();
         let mut last_sessions: Vec<SessionInfo> = vec![];
+        let mut last_pos_sent: Option<(u64, bool)> = None;
         let mut tick = 0u32;
 
         loop {
+            let mut is_active = false;
             // Poll the active media session FIRST so already-playing songs surface immediately
             // without waiting behind COM IPC calls on idle sessions.
             if let Some(session) = pick_session(&manager) {
@@ -366,6 +371,7 @@ pub fn start(app: AppHandle) {
                 }
 
                 if let Some((state, fresh_props)) = poll(&session) {
+                    is_active = state.playing;
                     let changed = current.as_ref().map(|t| t.key != state.key).unwrap_or(true);
                     clock.set_playing(state.playing);
                     if changed {
@@ -382,6 +388,7 @@ pub fn start(app: AppHandle) {
                         };
                         let position_ms = state.position_ms.unwrap_or_else(|| clock.now());
                         let pos = Position { position_ms, playing: state.playing, sampled_at_ms: now_ms() };
+                        last_pos_sent = Some((position_ms, state.playing));
 
                         if let Ok(mut g) = LAST_TRACK.lock() {
                             *g = Some(track.clone());
@@ -412,11 +419,15 @@ pub fn start(app: AppHandle) {
                         current = Some(track);
                     } else {
                         let position_ms = state.position_ms.unwrap_or_else(|| clock.now());
-                        let pos = Position { position_ms, playing: state.playing, sampled_at_ms: now_ms() };
-                        if let Ok(mut g) = LAST_POSITION.lock() {
-                            *g = Some(pos.clone());
+                        // Skip redundant IPC when paused and position hasn't moved.
+                        if state.playing || last_pos_sent != Some((position_ms, state.playing)) {
+                            last_pos_sent = Some((position_ms, state.playing));
+                            let pos = Position { position_ms, playing: state.playing, sampled_at_ms: now_ms() };
+                            if let Ok(mut g) = LAST_POSITION.lock() {
+                                *g = Some(pos.clone());
+                            }
+                            let _ = app.emit("position", &pos);
                         }
-                        let _ = app.emit("position", &pos);
 
                         if let Some(track) = current.as_mut() {
                             if track.artwork.is_none() && artwork_tries < ARTWORK_RETRIES {
@@ -436,6 +447,7 @@ pub fn start(app: AppHandle) {
                         }
                     }
                 } else if current.take().is_some() {
+                    last_pos_sent = None;
                     if let Ok(mut g) = LAST_TRACK.lock() {
                         *g = None;
                     }
@@ -450,6 +462,7 @@ pub fn start(app: AppHandle) {
             } else {
                 subs = None;
                 if current.take().is_some() {
+                    last_pos_sent = None;
                     if let Ok(mut g) = LAST_TRACK.lock() {
                         *g = None;
                     }
@@ -465,7 +478,8 @@ pub fn start(app: AppHandle) {
 
             // Refresh the source menu's app list after emitting the active track, once every ~5 s.
             tick = tick.wrapping_add(1);
-            if tick % 20 == 1 {
+            let sessions_every = if is_active { 10 } else { 4 };
+            if tick % sessions_every == 1 {
                 let sessions = list_sessions(&manager);
                 if sessions != last_sessions {
                     let _ = app.emit("sessions", &sessions);
@@ -476,7 +490,7 @@ pub fn start(app: AppHandle) {
                 }
             }
 
-            thread::park_timeout(POLL);
+            thread::park_timeout(if is_active { POLL_ACTIVE } else { POLL_IDLE });
         }
     });
 }
