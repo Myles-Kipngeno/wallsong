@@ -1,4 +1,4 @@
-/** Words that get a little emoji next to them (Icons and Cascade styles). */
+/** Words that get a little emoji next to them (the Icons style). */
 
 const ICONS: Array<[RegExp, string]> = [
   [/^(car|cars|whip|ride|ridin|riding|drive|drivin|driving|benz|coupe)$/, "🚗"],

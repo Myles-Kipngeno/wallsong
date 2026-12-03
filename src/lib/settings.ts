@@ -15,10 +15,11 @@ export const LYRIC_STYLES = [
   { id: "chat", label: "Chat", hint: "Lines as messages" },
   { id: "icons", label: "Icons", hint: "Words with little pictures" },
   { id: "roll", label: "Roll", hint: "One big word at a time, rolling up" },
-  { id: "orbit", label: "Orbit", hint: "3D rotating sphere, word Z-tumbles & spinning orb" },
-  { id: "tape", label: "Tape", hint: "Mixed-size word stacks with highlight tape" },
-  { id: "cascade", label: "Cascade", hint: "Words rise in a queue; choruses become posters" },
-  { id: "slam", label: "Slam", hint: "One giant word at a time, colour flips" },
+  { id: "orbit", label: "Orbit", hint: "A drum of words that turns one notch per word" },
+  { id: "tape", label: "Tape", hint: "Each word on a tilted strip of orange tape" },
+  { id: "cascade", label: "Cascade", hint: "The line stacks up, the sung word biggest at the bottom" },
+  { id: "slam", label: "Slam", hint: "A camera glides over a canvas of words" },
+  { id: "mixed", label: "Mixed", hint: "Cascade, Tape, Orbit or Slam, picked line by line" },
 ] as const;
 
 export type LyricStyle = (typeof LYRIC_STYLES)[number]["id"];
@@ -78,6 +79,10 @@ export interface Settings {
     secondary: string;
     /** Picking Roll the first time switched the clock to compact (only ever done once). */
     rollClockApplied: boolean;
+    /** Orbit (and Orbit lines in Mixed): "flat", or "deep" with the previous word tipped back. */
+    orbitLook: "flat" | "deep";
+    /** Cascade, Tape, Orbit, Slam and Mixed: album accent for red and album secondary for gold. */
+    albumColours: boolean;
   };
   clock: {
     visible: boolean;
@@ -155,6 +160,8 @@ export const DEFAULT_SETTINGS: Settings = {
     highlight: "#ff9a3d",
     secondary: "#c9c9d6",
     rollClockApplied: false,
+    orbitLook: "flat",
+    albumColours: false,
   },
   clock: { visible: true, layout: "tall", font: "antonio", size: 1, hours: "12", showDate: true },
   glow: {

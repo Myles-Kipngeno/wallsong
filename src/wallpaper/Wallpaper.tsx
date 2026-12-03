@@ -13,11 +13,13 @@ import { Clock } from "../components/Clock";
 import { GlowCanvas } from "../components/GlowCanvas";
 import { Backdrop } from "../components/Backdrop";
 import { LyricsStage } from "../lyrics/LyricsStage";
+import { DEBUG_CLEAN, LYRICS_DEBUG, LyricsDebug, type MotionOptions } from "../lyrics/transitions";
 import { Controller } from "./controller";
 import { YtPlayer } from "./ytPlayer";
 
 /** Show each word this many ms early: reading takes a moment. */
 const LYRIC_LEAD_MS = 150;
+const NO_LINES: TimedLine[] = [];
 
 type LyricsState =
   | { kind: "loading" }
@@ -114,24 +116,34 @@ function Scene({
 
   const withVideo = role !== "lyrics" && showVideo;
   const withWords = role !== "video";
+  // Cascade, Tape, Orbit, Slam and Mixed: text size, Orbit look and (optionally) album colours.
+  const motion = useMemo<MotionOptions>(
+    () => ({ size: ly.size, orbitLook: ly.orbitLook, albumColours: ly.albumColours, accent: c1, secondary: c2 }),
+    [ly.size, ly.orbitLook, ly.albumColours, c1, c2],
+  );
+  // ?lyricsDebug=1&clean=1: only the lyrics, on black (for frame captures).
+  const clean = DEBUG_CLEAN;
 
   return (
-    <main className="stage" style={style}>
-      <Backdrop artwork={withVideo ? null : (track?.artwork ?? null)} />
-      <div className={`video-layer${withVideo ? " on" : ""}`} aria-hidden="true">
+    <main className="stage" style={clean ? { ...style, background: "#000" } : style}>
+      {!clean && <Backdrop artwork={withVideo ? null : (track?.artwork ?? null)} />}
+      <div className={`video-layer${withVideo && !clean ? " on" : ""}`} aria-hidden="true">
         <div ref={videoHost} className="video-host" />
         <div className="video-shade" />
       </div>
-      {withWords && settings.clock.visible && <Clock settings={settings.clock} />}
-      {withWords && ly.visible && (
+      {withWords && settings.clock.visible && !clean && <Clock settings={settings.clock} />}
+      {withWords && ly.visible && LYRICS_DEBUG && (
+        <LyricsDebug songLines={lyrics.kind === "synced" ? lyrics.lines : NO_LINES} songTimeMs={timeMs} style={ly.style} options={motion} />
+      )}
+      {withWords && ly.visible && !LYRICS_DEBUG && (
         <>
-          {lyrics.kind === "synced" && <LyricsStage lines={lyrics.lines} style={ly.style} timeMs={timeMs} playing={playing} syncSeq={syncSeq} />}
+          {lyrics.kind === "synced" && <LyricsStage lines={lyrics.lines} style={ly.style} timeMs={timeMs} playing={playing} syncSeq={syncSeq} motion={motion} />}
           {lyrics.kind === "instrumental" && <p className="lyrics-note">♪</p>}
           {track && lyrics.kind === "none" && <p className="lyrics-note small">No lyrics for this song</p>}
           {track && lyrics.kind === "plain" && <p className="lyrics-note small">Only unsynced lyrics found</p>}
         </>
       )}
-      {settings.glow.visible && <GlowCanvas settings={settings.glow} palette={palette} playing={playing} />}
+      {settings.glow.visible && !clean && <GlowCanvas settings={settings.glow} palette={palette} playing={playing} />}
       {audioError && <p className="status">Glow can't hear the music: {audioError}</p>}
     </main>
   );

@@ -6,15 +6,15 @@ import { iconGoesFirst, wordIcon, WORD_ICON_PATHS, type WordIconId } from "./wor
 import { beat } from "../lib/beat";
 import { subscribeFrame } from "../lib/frame";
 import { emojiFor } from "./emoji";
-import { Cascade, Slam, Tape } from "./motionStyles";
-import { Orbit } from "./OrbitStyle";
+import { MotionStage, isMotionStyle, type MotionMode, type MotionOptions } from "./transitions";
 import "./lyrics.css";
 
 /**
- * Draws synced lyrics in one of eleven styles. Every style gets the same
- * things: the lines (with estimated word times), which line is being sung,
- * how many of its words have been sung so far, and the song clock (for styles
- * that time things between words, like Roll).
+ * Draws synced lyrics. The classic styles below get the lines (with estimated
+ * word times), which line is being sung, how many of its words have been sung
+ * so far, and the song clock (for styles that time things between words, like
+ * Roll). Cascade, Tape, Orbit, Slam and Mixed are time-driven and drawn by
+ * MotionStage (./transitions).
  */
 
 export interface StyleProps {
@@ -489,7 +489,9 @@ function Roll({ lines, timeMs, playing = true, syncSeq = 0 }: StyleProps) {
   );
 }
 
-const STYLES: Record<LyricStyle, (p: StyleProps) => React.ReactElement> = {
+type ClassicStyle = Exclude<LyricStyle, MotionMode>;
+
+const STYLES: Record<ClassicStyle, (p: StyleProps) => React.ReactElement> = {
   stack: Stack,
   drop: Drop,
   scrawl: Scrawl,
@@ -501,21 +503,11 @@ const STYLES: Record<LyricStyle, (p: StyleProps) => React.ReactElement> = {
   chat: Chat,
   icons: Icons,
   roll: Roll,
-  orbit: Orbit,
-  tape: Tape,
-  cascade: Cascade,
-  slam: Slam,
 };
 
-/** Watches the song time and re-renders only when the line or the sung word changes. */
-export function LyricsStage({
-  lines,
-  style,
-  timeMs,
-  playing = true,
-  syncSeq = 0,
-  className = "",
-}: {
+const DEFAULT_MOTION: MotionOptions = { size: 1, orbitLook: "flat", albumColours: false, accent: "#ff3d14", secondary: "#e6c02c" };
+
+interface StageProps {
   lines: TimedLine[];
   style: LyricStyle;
   /** Song time for the lyrics (offset and reading lead already applied). */
@@ -523,7 +515,23 @@ export function LyricsStage({
   playing?: boolean;
   syncSeq?: number;
   className?: string;
-}) {
+  /** Text size, Orbit look and colours for the motion styles. */
+  motion?: MotionOptions;
+}
+
+export function LyricsStage({ motion = DEFAULT_MOTION, ...props }: StageProps) {
+  if (isMotionStyle(props.style)) {
+    return (
+      <div className={`lyrics-stage ${props.className ?? ""}`}>
+        <MotionStage lines={props.lines} mode={props.style} timeMs={props.timeMs} options={motion} />
+      </div>
+    );
+  }
+  return <ClassicStage {...props} style={props.style} />;
+}
+
+/** Watches the song time and re-renders only when the line or the sung word changes. */
+function ClassicStage({ lines, style, timeMs, playing = true, syncSeq = 0, className = "" }: Omit<StageProps, "style" | "motion"> & { style: ClassicStyle }) {
   const [pos, setPos] = useState({ index: -1, sung: 0 });
   const stageRef = useRef<HTMLDivElement>(null);
 

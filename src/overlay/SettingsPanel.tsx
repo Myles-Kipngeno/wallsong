@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { MotionStage, TIMELINES, isMotionStyle, type MotionMode, type MotionOptions } from "../lyrics/transitions";
 import { call } from "../lib/bus";
 import { inTauri } from "../lib/native";
 import { CLOCK_FONTS, LYRIC_FONTS } from "../lib/fonts";
@@ -184,8 +185,8 @@ function ColourRow({ label, value, onChange }: { label: string; value: string; o
 
 const pct = (v: number) => `${Math.round(v * 100)}%`;
 
-/** The style gallery: the newest (Roll, Orbit, Tape, Cascade, Slam) first. */
-const NEWEST = ["roll", "orbit", "tape", "cascade", "slam"];
+/** The style gallery: the newest (Cascade, Tape, Orbit, Slam, Mixed, Roll) first. */
+const NEWEST = ["cascade", "tape", "orbit", "slam", "mixed", "roll"];
 const GALLERY = [...NEWEST.map((id) => LYRIC_STYLES.find((s) => s.id === id)!), ...LYRIC_STYLES.filter((s) => !NEWEST.includes(s.id))];
 
 const isSection = (s: string | undefined): s is Section => SECTIONS.some((x) => x.id === s);
@@ -223,7 +224,7 @@ export function SettingsPanel({
 
   const pickStyle = (style: LyricStyle) => {
     // The big-word styles look best with the compact clock: switch it the first time only, so it can be switched back.
-    const bigWords = style === "roll" || style === "orbit" || style === "tape" || style === "cascade" || style === "slam";
+    const bigWords = style === "roll" || isMotionStyle(style);
     if (bigWords && !ly.rollClockApplied) void saveSettings({ lyrics: { style, rollClockApplied: true }, clock: { layout: "compact" } });
     else void saveSettings({ lyrics: { style } });
   };
@@ -267,6 +268,20 @@ export function SettingsPanel({
             </div>
             <p className="set-hint">Stack, Stars and Icons use this font; the other styles have their own lettering.</p>
             <Slider label="Text size" value={ly.size} min={0.6} max={1.8} step={0.05} format={pct} onChange={(size) => void saveSettings({ lyrics: { size } })} />
+            {(ly.style === "orbit" || ly.style === "mixed") && (
+              <Segmented
+                label="Orbit look"
+                value={ly.orbitLook}
+                options={[
+                  { id: "flat", label: "Flat" },
+                  { id: "deep", label: "Deep" },
+                ]}
+                onChange={(orbitLook) => void saveSettings({ lyrics: { orbitLook } })}
+              />
+            )}
+            {isMotionStyle(ly.style) && (
+              <Toggle label="Use album colours" value={ly.albumColours} onChange={(albumColours) => void saveSettings({ lyrics: { albumColours } })} />
+            )}
             <Toggle label="Show lyrics" value={ly.visible} onChange={(visible) => void saveSettings({ lyrics: { visible } })} />
           </>
         )}
@@ -567,8 +582,23 @@ function updateSummary(u?: UpdateStatus | null): string {
   }
 }
 
+const TILE_OPTIONS: MotionOptions = { size: 1, orbitLook: "flat", albumColours: false, accent: "#ff3d14", secondary: "#e6c02c" };
+
+/** Gallery tiles for the motion styles: one still frame of the real style, from a test timeline. */
+const TILE_FRAMES: Record<MotionMode, { timeline: string; timeMs: () => number }> = {
+  cascade: { timeline: "cascade-fast", timeMs: () => 1090 },
+  tape: { timeline: "tape", timeMs: () => 1580 },
+  orbit: { timeline: "orbit", timeMs: () => 1600 },
+  slam: { timeline: "slam", timeMs: () => 1170 },
+  mixed: { timeline: "mixed", timeMs: () => 4500 },
+};
+
 /** Tiny static sample of each lyric style for the gallery. */
 function StylePreview({ id }: { id: string }) {
+  if (isMotionStyle(id)) {
+    const f = TILE_FRAMES[id];
+    return <MotionStage still lines={TIMELINES[f.timeline].lines} mode={id} timeMs={f.timeMs} options={TILE_OPTIONS} />;
+  }
   switch (id) {
     case "roll":
       return (
@@ -578,31 +608,6 @@ function StylePreview({ id }: { id: string }) {
           <b className="rn">roll</b>
         </>
       );
-    case "orbit":
-      return (
-        <span className="orb">
-          <b className="o1">So</b>
-          <b className="o2">call</b>
-          <b className="o3">out</b>
-        </span>
-      );
-    case "tape":
-      return (
-        <>
-          <b className="s">see the</b>
-          <b className="x">road</b>
-        </>
-      );
-    case "cascade":
-      return (
-        <>
-          <b className="o2">runnin'</b>
-          <b className="o1 box">summer,</b>
-          <b className="n">brand-new</b>
-        </>
-      );
-    case "slam":
-      return <b>So</b>;
     case "drop":
       return (
         <>
