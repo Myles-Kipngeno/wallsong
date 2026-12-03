@@ -41,6 +41,7 @@ export function MorePopover({
   onGoToAlbum,
   onSearch,
   onDone,
+  onTiming,
 }: {
   track: NowTrack;
   item: MusicItem | null;
@@ -49,6 +50,8 @@ export function MorePopover({
   /** Opens search with this text. */
   onSearch: (query: string) => void;
   onDone: () => void;
+  /** Opens the lyrics timing popover (the player bar has no button of its own for it). */
+  onTiming?: () => void;
 }) {
   return (
     <div className="popover pop-more" data-hit>
@@ -76,6 +79,16 @@ export function MorePopover({
       <button className="pop-item" onClick={() => (onSearch(`${track.title} ${track.artists[0] ?? ""}`), onDone())}>
         Search for this song
       </button>
+      {onTiming && (
+        <>
+          <button className="pop-item" onClick={onTiming}>
+            Lyrics timing…
+          </button>
+          <button className="pop-item" onClick={() => (command({ type: "shuffle" }), onDone())}>
+            Shuffle up next
+          </button>
+        </>
+      )}
     </div>
   );
 }

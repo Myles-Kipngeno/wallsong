@@ -18,8 +18,9 @@
 use std::ffi::c_void;
 
 use tauri::WebviewWindow;
-use windows::core::{w, Interface, BOOL, BSTR, PCWSTR};
-use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, POINT, RECT, WPARAM};
+use windows::core::{w, Interface, BOOL, BSTR, PCWSTR, PWSTR};
+use windows::Win32::Foundation::{CloseHandle, COLORREF, HWND, LPARAM, POINT, RECT, WPARAM};
+use windows::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION};
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
 use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoUninitialize, IDispatch, IServiceProvider, CLSCTX_ALL, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::Power::{SetThreadExecutionState, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED};
@@ -32,7 +33,7 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, FindWindowExW, FindWindowW, GetClassNameW, GetClientRect, GetCursorPos, GetForegroundWindow, GetParent, GetSystemMetrics,
-    GetWindow, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindowVisible, IsZoomed, SendMessageTimeoutW,
+    GetWindow, GetWindowLongPtrW, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, IsZoomed, SendMessageTimeoutW,
     SetLayeredWindowAttributes, SetParent, SetWindowLongPtrW, SetWindowPos, ShowWindow, GWLP_HWNDPARENT, GWL_EXSTYLE, GWL_STYLE, GW_CHILD,
     GW_HWNDNEXT, GW_HWNDPREV, HWND_TOP, LWA_ALPHA, SMTO_NORMAL, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SWP_FRAMECHANGED, SWP_NOACTIVATE,
     SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, SW_SHOW, SW_SHOWNA, WS_CHILD, WS_EX_LAYERED, WS_EX_NOREDIRECTIONBITMAP,
@@ -624,6 +625,134 @@ pub fn launch_through_explorer(file: String, args: String) -> Result<(), String>
     })
     .join()
     .map_err(|_| "the launcher thread panicked".to_string())?
+}
+
+unsafe extern "system" fn collect_titled(top: HWND, lparam: LPARAM) -> BOOL {
+    let (needle, out) = &mut *(lparam.0 as *mut (String, Vec<String>));
+    if !IsWindowVisible(top).as_bool() {
+        return BOOL(1);
+    }
+    let mut buf = [0u16; 512];
+    let len = GetWindowTextW(top, &mut buf);
+    if len <= 0 || !String::from_utf16_lossy(&buf[..len as usize]).to_lowercase().contains(needle.as_str()) {
+        return BOOL(1);
+    }
+    if let Some(exe) = exe_stem_of(top) {
+        // Firefox's media sessions carry its app id, not its exe name.
+        let keys: &[&str] = match exe.as_str() {
+            "firefox" => &["firefox", "308046b0af4a39cb"],
+            "chrome" => &["chrome"],
+            "msedge" => &["msedge"],
+            "brave" => &["brave"],
+            "opera" => &["opera"],
+            "vivaldi" => &["vivaldi"],
+            _ => &[],
+        };
+        out.extend(keys.iter().map(|k| k.to_string()));
+    }
+    BOOL(1)
+}
+
+/// Browsers with a window whose title names `site` (e.g. "spotify"), as the lowercase keys
+/// their media sessions carry ("chrome", "msedge", "brave", "firefox"...).
+pub fn browsers_showing(site: &str) -> Vec<String> {
+    let mut state = (site.to_lowercase(), Vec::<String>::new());
+    unsafe {
+        let _ = EnumWindows(Some(collect_titled), LPARAM(&mut state as *mut _ as isize));
+    }
+    state.1
+}
+
+unsafe fn exe_stem_of(top: HWND) -> Option<String> {
+    let mut pid = 0u32;
+    GetWindowThreadProcessId(top, Some(&mut pid));
+    let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+    let mut path = [0u16; 512];
+    let mut size = path.len() as u32;
+    let ok = QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, PWSTR(path.as_mut_ptr()), &mut size).is_ok();
+    let _ = CloseHandle(process);
+    ok.then(|| {
+        let exe = String::from_utf16_lossy(&path[..size as usize]).to_lowercase();
+        exe.rsplit('\\').next().unwrap_or_default().trim_end_matches(".exe").to_string()
+    })
+}
+
+unsafe extern "system" fn find_app_window(top: HWND, lparam: LPARAM) -> BOOL {
+    let (stems, found) = &mut *(lparam.0 as *mut (Vec<String>, bool));
+    if IsWindowVisible(top).as_bool() && exe_stem_of(top).map_or(false, |s| stems.contains(&s)) {
+        *found = true;
+        return BOOL(0);
+    }
+    BOOL(1)
+}
+
+/// An app with one of these exe names (lowercase, without ".exe") has a window open.
+pub fn app_running(exe_stems: &[&str]) -> bool {
+    let mut state = (exe_stems.iter().map(|s| s.to_string()).collect::<Vec<_>>(), false);
+    unsafe {
+        let _ = EnumWindows(Some(find_app_window), LPARAM(&mut state as *mut _ as isize));
+    }
+    state.1
+}
+
+/// A link scheme ("spotify") an installed app answers to.
+pub fn protocol_registered(scheme: &str) -> bool {
+    use windows::Win32::System::Registry::{RegCloseKey, RegOpenKeyExW, HKEY, HKEY_CLASSES_ROOT, KEY_READ};
+    unsafe {
+        let mut key = HKEY::default();
+        let ok = RegOpenKeyExW(HKEY_CLASSES_ROOT, &windows::core::HSTRING::from(scheme), None, KEY_READ, &mut key).is_ok();
+        if ok {
+            let _ = RegCloseKey(key);
+        }
+        ok
+    }
+}
+
+/// The app id (for shell:AppsFolder) of an installed Store app whose package name starts with `prefix`.
+pub fn store_app_id(prefix: &str) -> Option<String> {
+    use windows::Win32::System::Registry::{RegCloseKey, RegEnumKeyExW, RegOpenKeyExW, HKEY, HKEY_CURRENT_USER, KEY_READ};
+    unsafe {
+        let mut key = HKEY::default();
+        RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            w!("Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppModel\\Repository\\Packages"),
+            None,
+            KEY_READ,
+            &mut key,
+        )
+        .ok()
+        .ok()?;
+        let mut found = None;
+        for i in 0..4096u32 {
+            let mut name = [0u16; 256];
+            let mut len = name.len() as u32;
+            if RegEnumKeyExW(key, i, Some(PWSTR(name.as_mut_ptr())), &mut len, None, None, None, None).is_err() {
+                break;
+            }
+            // "Name_Version_Arch__PublisherId" -> family name "Name_PublisherId".
+            let full = String::from_utf16_lossy(&name[..len as usize]);
+            if full.starts_with(prefix) {
+                let package = full.split('_').next().unwrap_or_default();
+                let publisher = full.rsplit("__").next().unwrap_or_default();
+                found = Some(format!("{package}_{publisher}!App"));
+                break;
+            }
+        }
+        let _ = RegCloseKey(key);
+        found
+    }
+}
+
+/// Opens a file, folder, link or app the way double-clicking it would.
+pub fn shell_open(target: &str) -> Result<(), String> {
+    use windows::Win32::UI::Shell::ShellExecuteW;
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    let result = unsafe { ShellExecuteW(None, w!("open"), &windows::core::HSTRING::from(target), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL) };
+    if result.0 as isize > 32 {
+        Ok(())
+    } else {
+        Err(format!("Windows couldn't open {target} ({})", result.0 as isize))
+    }
 }
 
 /// Mouse position in physical screen pixels.

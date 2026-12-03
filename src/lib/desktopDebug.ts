@@ -10,6 +10,12 @@ import { inTauri } from "./native";
 
 let enabled = false;
 let stop: (() => void) | null = null;
+let videoReport: (() => string) | null = null;
+
+/** What the video player reports for the 10-second frame line (quality, buffer). */
+export function setVideoReport(report: (() => string) | null): void {
+  videoReport = report;
+}
 
 export function desktopLog(line: string): void {
   if (!enabled || !inTauri) return;
@@ -29,11 +35,24 @@ export function setDesktopDebug(on: boolean, videoHost: HTMLElement | null): voi
   desktopLog(`page logging on (visibility ${document.visibilityState})`);
 
   // Its own frame loop (the shared one pauses when the wallpaper is covered).
+  // Every 10 s: frames painted, the slowest frame, and what the video player reports.
   let last = performance.now();
+  let frames = 0;
+  let worst = 0;
+  let windowStart = last;
   let raf = requestAnimationFrame(function tick(now) {
     const gap = now - last;
     if (gap > 300) desktopLog(`requestAnimationFrame gap ${Math.round(gap)} ms`);
+    frames++;
+    worst = Math.max(worst, gap);
     last = now;
+    if (now - windowStart >= 10_000) {
+      const fps = (frames * 1000) / (now - windowStart);
+      desktopLog(`frames: ${fps.toFixed(1)} fps, slowest ${Math.round(worst)} ms${videoReport ? `; ${videoReport()}` : ""}`);
+      frames = 0;
+      worst = 0;
+      windowStart = now;
+    }
     raf = requestAnimationFrame(tick);
   });
 

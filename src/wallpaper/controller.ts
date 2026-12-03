@@ -341,7 +341,27 @@ export class Controller {
         this.broadcast(true);
         if (this.lastLyrics) send<Lyrics>("ws-lyrics", this.lastLyrics);
         break;
+      case "refreshUpNext":
+        this.refreshUpNext();
+        break;
     }
+  }
+
+  /** The song list's refresh button: a fresh set of songs like the one playing. */
+  private refreshUpNext(): void {
+    const item = this.current;
+    if (this.mode !== "wallsong" || !item?.videoId) return;
+    const token = this.loadToken;
+    call<MusicItem[]>("yt_up_next", { videoId: item.videoId })
+      .then((items) => {
+        if (token !== this.loadToken) return;
+        const played = new Set([item.videoId, ...this.history.map((h) => h.videoId)]);
+        const fresh = items.filter((i) => i.videoId && !played.has(i.videoId));
+        if (!fresh.length) return this.flash("No other songs like this one right now");
+        this.queue = fresh;
+        this.changed();
+      })
+      .catch((e) => this.flash(`Couldn't load songs like this: ${e}`));
   }
 
   private prefetchNextSong(item: MusicItem): void {

@@ -11,7 +11,7 @@ import { resetDock } from "./Dock";
 import { Icon, type IconName } from "./icons";
 import { CardPreview } from "./PlayerCard";
 
-type Section = "lyrics" | "clock" | "glow" | "colours" | "video" | "displays" | "controls" | "dock" | "card" | "general";
+type Section = "lyrics" | "clock" | "glow" | "colours" | "video" | "displays" | "controls" | "desktop" | "dock" | "card" | "general";
 
 const SECTIONS: Array<{ id: Section; label: string; icon: IconName }> = [
   { id: "lyrics", label: "Lyrics", icon: "lyrics" },
@@ -21,6 +21,7 @@ const SECTIONS: Array<{ id: Section; label: string; icon: IconName }> = [
   { id: "video", label: "Video", icon: "video" },
   { id: "displays", label: "Displays", icon: "monitor" },
   { id: "controls", label: "Controls", icon: "bottom" },
+  { id: "desktop", label: "Desktop", icon: "grid" },
   { id: "dock", label: "Dock", icon: "dock" },
   { id: "card", label: "Player card", icon: "card" },
   { id: "general", label: "General", icon: "settings" },
@@ -417,28 +418,36 @@ export function SettingsPanel({
         {section === "controls" && (
           <>
             <Segmented
-              label="Bottom of the screen"
+              label="Bottom layout"
               value={settings.controls.bottom}
               options={[
+                { id: "bar", label: "Player bar (video)" },
                 { id: "dock", label: "Dock" },
-                { id: "bar", label: "Player bar" },
               ]}
               onChange={(bottom) => void saveSettings({ controls: { bottom } })}
             />
+            <p className="set-hint">Player bar: the glass bar with the song list and search above it. Dock: the tiles (clock, weather, calendar, battery, desktop, recycle bin).</p>
+            <Toggle label="Tilt the song list" value={settings.controls.tilt} onChange={(tilt) => void saveSettings({ controls: { tilt } })} />
+          </>
+        )}
+
+        {section === "desktop" && (
+          <>
             <Segmented
               label="Desktop icons"
               value={settings.general.desktopIcons}
               options={[
-                { id: "dock", label: "In the Dock" },
-                { id: "desktop", label: "On the desktop" },
+                { id: "band", label: "Bottom band" },
+                { id: "desktop", label: "Keep my layout" },
+                { id: "dock", label: "Hidden" },
               ]}
               onChange={(desktopIcons) => void saveSettings({ general: { desktopIcons } })}
             />
             <p className="set-hint">
-              In the Dock, your desktop icons are hidden from the desktop and open from the Dock's Desktop tile. With the player bar there's no Dock to hold them, so they stay on
-              the desktop.
+              Bottom band: your desktop icons sit in neat rows along the bottom of the screen, under the player bar, in your order. They stay real icons: open, drag, rename
+              and right-click them as usual. Your own layout is saved first and comes back exactly when you quit, pick Keep my layout, or use "Restore my icon layout" in the
+              tray menu. Hidden: they open from the Dock's Desktop tile.
             </p>
-            <Toggle label="Tilt the song list" value={settings.controls.tilt} onChange={(tilt) => void saveSettings({ controls: { tilt } })} />
           </>
         )}
 
@@ -512,15 +521,6 @@ export function SettingsPanel({
             <Toggle label="Keep the screen awake while music plays" value={settings.keepAwake} onChange={(keepAwake) => void saveSettings({ keepAwake })} />
             {/* Back where v0.4 had them; Controls shows the same two settings. */}
             <Toggle label="Tilt the song list" value={settings.controls.tilt} onChange={(tilt) => void saveSettings({ controls: { tilt } })} />
-            <Segmented
-              label="Desktop icons"
-              value={settings.general.desktopIcons}
-              options={[
-                { id: "dock", label: "In the Dock" },
-                { id: "desktop", label: "On the desktop" },
-              ]}
-              onChange={(desktopIcons) => void saveSettings({ general: { desktopIcons } })}
-            />
             <h3>Updates</h3>
             <Segmented
               label="Auto-updates"

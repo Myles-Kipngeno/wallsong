@@ -114,11 +114,13 @@ export interface Settings {
     tilt: boolean;
     listCollapsed: boolean;
     /** "dock": the Dock of tiles. "bar": the v0.3 player bar. */
+    /** "bar": the player bar (video) layout, the default. "dock": the Dock of tiles. */
     bottom: "dock" | "bar";
   };
   general: {
     /** "dock": hidden from the desktop, shown in the Dock's Desktop tile. "desktop": left on the desktop. */
-    desktopIcons: "dock" | "desktop";
+    /** "band": rows along the bottom (default). "desktop": your own layout. "dock": hidden (in the Dock's Desktop tile). */
+    desktopIcons: "band" | "desktop" | "dock";
     /** "auto": download & install on startup; "notify": download & prompt; "off": manual only. */
     autoUpdate: "auto" | "notify" | "off";
     /** Writes %LOCALAPPDATA%\Wallsong\desktop.log (how the wallpaper sits on the desktop). */
@@ -182,8 +184,8 @@ export const DEFAULT_SETTINGS: Settings = {
   displays: {},
   controlsDisplay: null,
   keepAwake: true,
-  controls: { tilt: true, listCollapsed: false, bottom: "dock" },
-  general: { desktopIcons: "dock", autoUpdate: "auto", desktopDebugLog: false },
+  controls: { tilt: true, listCollapsed: false, bottom: "bar" },
+  general: { desktopIcons: "band", autoUpdate: "auto", desktopDebugLog: false },
   dock: {
     folded: false,
     items: DEFAULT_DOCK_ITEMS,

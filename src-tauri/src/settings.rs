@@ -42,7 +42,42 @@ pub fn merge(base: &mut Value, patch: &Value) {
 pub fn migrate(value: &mut Value) -> bool {
     let icons = migrate_icon_switch(value);
     let controls = add_controls_tile(value);
-    icons || controls
+    let band = migrate_icon_band(value);
+    let bar = migrate_video_bar(value);
+    icons || controls || band || bar
+}
+
+/// The player bar (video layout) replaces the Dock as the default bottom layout. Done once,
+/// marked by `controls.videoBar`: the old default "dock" becomes "bar". Afterwards picking
+/// the Dock in Settings > Controls sticks.
+pub fn migrate_video_bar(value: &mut Value) -> bool {
+    let Some(root) = value.as_object_mut() else { return false };
+    let Some(controls) = root.entry("controls").or_insert_with(|| json!({})).as_object_mut() else { return false };
+    if controls.get("videoBar").and_then(Value::as_bool) == Some(true) {
+        return false;
+    }
+    if controls.get("bottom").and_then(Value::as_str).map_or(true, |v| v == "dock") {
+        controls.insert("bottom".into(), json!("bar"));
+    }
+    controls.insert("videoBar".into(), json!(true));
+    true
+}
+
+/// The icon band replaces "hidden in the Dock" as the default. `general.desktopIcons` is now
+/// "band" (rows along the bottom), "desktop" (your own layout) or "dock" (hidden). Done once,
+/// marked by `general.iconBand`: the old default "dock" becomes "band"; "desktop" stays.
+/// Afterwards "dock" is a real choice (Hidden) and sticks.
+pub fn migrate_icon_band(value: &mut Value) -> bool {
+    let Some(root) = value.as_object_mut() else { return false };
+    let Some(general) = root.entry("general").or_insert_with(|| json!({})).as_object_mut() else { return false };
+    if general.get("iconBand").and_then(Value::as_bool) == Some(true) {
+        return false;
+    }
+    if general.get("desktopIcons").and_then(Value::as_str).map_or(true, |v| v == "dock") {
+        general.insert("desktopIcons".into(), json!("band"));
+    }
+    general.insert("iconBand".into(), json!(true));
+    true
 }
 
 /// v0.5.1 adds the Controls tile to the Dock, right after Now Playing (at the end

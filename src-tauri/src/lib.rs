@@ -37,6 +37,9 @@ mod media;
 /// Public so the icon guard (main.rs) can put the Windows wallpaper back too.
 #[cfg(windows)]
 pub mod wallpaper_backup;
+/// Public so the icon guard (main.rs) can put the desktop icon layout back too.
+#[cfg(windows)]
+pub mod icon_band;
 #[cfg(windows)]
 mod shelf;
 
@@ -57,6 +60,19 @@ use settings::Settings;
 /// share one browser process). Setting them replaces wry's defaults, which are kept:
 /// wry 0.57 uses `--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection` plus
 /// `--autoplay-policy=no-user-gesture-required`. Added so the wallpaper never stops painting:
+/// Runs as each YouTube player frame starts. When YouTube sees dropped frames it saves a
+/// quality ceiling for 30 days (yt-player-performance-cap) and applies it to every later video:
+/// one bad minute (a busy PC, a driver hiccup) left every video at 240p for a month, whatever
+/// the connection. Clearing it at start-up lets each player pick from the screen size and the
+/// connection again; within a session YouTube still lowers the quality if frames really drop.
+const YT_FRAME_SCRIPT: &str = r#"(() => {
+  if (!/(^|.)youtube(-nocookie)?.com$/.test(location.hostname) || !location.pathname.startsWith("/embed")) return;
+  try {
+    localStorage.removeItem("yt-player-performance-cap");
+    localStorage.removeItem("yt-player-performance-cap-active-set");
+  } catch (_) {}
+})();"#;
+
 /// Chromium may decide a window behind the desktop icons is hidden or covered
 /// (CalculateNativeWinOcclusion) and stop rendering or throttle it. One --disable-features only.
 /// Keep tauri.conf.json's `additionalBrowserArgs` the same.
@@ -79,24 +95,88 @@ const ICONS_KEEPER_INTERVAL: Duration = Duration::from_secs(3);
 /// The tray's "Desktop icons: ..." item, relabelled when the setting changes.
 struct IconsMenuItem(MenuItem<Wry>);
 
-/// Settings > Controls > Desktop icons is "In the Dock" (the default).
-fn icons_in_dock(settings: &Value) -> bool {
-    settings["general"]["desktopIcons"].as_str() != Some("desktop")
+/// Settings > Desktop > Desktop icons: "band" (rows along the bottom, the default),
+/// "desktop" (your own layout) or "dock" (hidden; reachable from the Dock's Desktop tile).
+fn icons_value(settings: &Value) -> &str {
+    settings["general"]["desktopIcons"].as_str().unwrap_or("band")
 }
 
-/// The desktop icons are hidden when they live in the Dock. With the old player
-/// bar instead of the Dock there'd be no way to reach them, so they stay put.
+/// "Hidden" hides the icon list (the existing hide feature, in either bottom layout).
 fn hide_icons_setting(settings: &Value) -> bool {
-    icons_in_dock(settings) && settings["controls"]["bottom"].as_str() != Some("bar")
+    icons_value(settings) == "dock"
 }
 
-fn icons_menu_label(in_dock: bool) -> &'static str {
-    if in_dock {
-        "Desktop icons: in the Dock"
-    } else {
-        "Desktop icons: on the desktop"
+fn icons_menu_label(value: &str) -> &'static str {
+    match value {
+        "desktop" => "Desktop icons: my layout",
+        "dock" => "Desktop icons: hidden",
+        _ => "Desktop icons: bottom band",
     }
 }
+
+/// The band moved or changed size: the control layer keeps clear of it.
+#[cfg(windows)]
+pub(crate) fn icon_band_changed(band: icon_band::Band) {
+    if let Some(app) = APP.get() {
+        // Every window: the controls sit above the band, and so do the clock and lyrics.
+        let _ = app.emit("icon-band", band);
+    }
+}
+
+/// A music service from the source menu: its app if it's installed, else its website.
+/// With `query`, its search for that text ("<title> <artist>"). With `if_closed`, nothing
+/// happens when it's already open. Returns "app", "web" or "running".
+#[tauri::command]
+fn open_service(service: String, query: Option<String>, if_closed: bool) -> Result<String, String> {
+    #[cfg(windows)]
+    {
+        // (link scheme, Store package, exe names, site name in window titles, home, search)
+        let (scheme, store, exes, site, home, search): (Option<&str>, Option<&str>, &[&str], &str, &str, &str) = match service.as_str() {
+            "spotify" => (Some("spotify"), None, &["spotify"], "", "https://open.spotify.com/", "https://open.spotify.com/search/{q}"),
+            "spotify-web" => (None, None, &[], "spotify", "https://open.spotify.com/", "https://open.spotify.com/search/{q}"),
+            "apple" => (None, Some("AppleInc.AppleMusicWin"), &["applemusic"], "", "https://music.apple.com/", "https://music.apple.com/us/search?term={q}"),
+            "apple-web" => (None, None, &[], "apple music", "https://music.apple.com/", "https://music.apple.com/us/search?term={q}"),
+            "amazon" => (None, Some("AmazonMobileLLC.AmazonMusic"), &["amazon music"], "", "https://music.amazon.com/", "https://music.amazon.com/search/{q}"),
+            "soundcloud" => (None, Some("SoundCloud"), &["soundcloud"], "soundcloud", "https://soundcloud.com/", "https://soundcloud.com/search?q={q}"),
+            "ytmusic" => (None, None, &[], "youtube music", "https://music.youtube.com/", "https://music.youtube.com/search?q={q}"),
+            _ => return Err(format!("unknown service {service}")),
+        };
+        if if_closed && query.is_none() && (desktop::app_running(exes) || (!site.is_empty() && !desktop::browsers_showing(site).is_empty())) {
+            return Ok("running".into());
+        }
+        let app_link = scheme.filter(|s| desktop::protocol_registered(s));
+        let target = match (&query, app_link) {
+            (Some(q), Some(s)) => format!("{s}:search:{}", urlencoding::encode(q)),
+            (None, Some(s)) => format!("{s}:"),
+            (Some(q), None) => search.replace("{q}", &urlencoding::encode(q)),
+            (None, None) => match store.and_then(desktop::store_app_id) {
+                Some(app_id) => format!("shell:AppsFolder\\{app_id}"),
+                None => home.to_string(),
+            },
+        };
+        let how = if target.starts_with("http") { "web" } else { "app" };
+        diag::log(format!("source: opening {service} ({how}): {target}"));
+        desktop::shell_open(&target)?;
+        Ok(how.into())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (service, query, if_closed);
+        Err("only on Windows".into())
+    }
+}
+
+/// Where the icon band is (physical pixels; height 0 when there's none).
+#[tauri::command]
+fn icon_band_state() -> Value {
+    #[cfg(windows)]
+    return json!(icon_band::current_band());
+    #[cfg(not(windows))]
+    json!({ "top": 0, "height": 0, "rows": 0, "perRow": 0 })
+}
+
+/// The app, for workers that need to tell the windows something.
+static APP: OnceLock<AppHandle> = OnceLock::new();
 
 /// The icon guard has been started this run (at most one per run).
 #[cfg(windows)]
@@ -151,6 +231,7 @@ unsafe extern "system" fn on_console_event(event: u32) -> windows::core::BOOL {
     if matches!(event, CTRL_C_EVENT | CTRL_BREAK_EVENT | CTRL_CLOSE_EVENT | CTRL_LOGOFF_EVENT | CTRL_SHUTDOWN_EVENT) {
         apply_icons(false);
         wallpaper_backup::restore("Ctrl+C, the terminal closing, logoff or shutdown");
+        icon_band::restore("Ctrl+C, the terminal closing, logoff or shutdown");
     }
     // Not handled here: the default handler still ends the process.
     windows::core::BOOL(0)
@@ -355,8 +436,9 @@ fn apply_settings(app: &AppHandle, old: Option<&Value>, value: &Value) {
             let source = value["source"].as_str().unwrap_or("auto");
             media::set_pinned(match source {
                 "auto" => None,
-                // Wallsong-only: follow nothing else.
-                "wallsong" => Some("\u{0}wallsong-only".into()),
+                // Wallsong-only, and YouTube Music (searched and played inside Wallsong): follow nothing else.
+                "wallsong" | "svc:ytmusic" => Some("\u{0}wallsong-only".into()),
+                // "svc:spotify"... (matched by app id or browser) or a Windows app id.
                 app_id => Some(app_id.to_string()),
             });
         }
@@ -374,10 +456,15 @@ fn apply_settings(app: &AppHandle, old: Option<&Value>, value: &Value) {
         apply_icons(hide_icons_setting(value));
     }
 
-    let dock_icons_changed = old.map_or(true, |o| icons_in_dock(o) != icons_in_dock(value));
-    if dock_icons_changed {
+    let icon_mode_changed = old.map_or(true, |o| icons_value(o) != icons_value(value));
+    if icon_mode_changed {
         if let Some(item) = app.try_state::<IconsMenuItem>() {
-            let _ = item.0.set_text(icons_menu_label(icons_in_dock(value)));
+            let _ = item.0.set_text(icons_menu_label(icons_value(value)));
+        }
+        // At startup the band worker starts in the saved mode (see setup).
+        #[cfg(windows)]
+        if old.is_some() {
+            icon_band::set_mode(icon_band::Mode::from_setting(Some(icons_value(value))));
         }
     }
 
@@ -605,17 +692,26 @@ fn on_desktop_event(e: desktop_watch::Event) {
         EndSession => {
             apply_icons(false);
             wallpaper_backup::restore("Windows is shutting down or logging off");
+            icon_band::restore("Windows is shutting down or logging off");
         }
         Suspend | Lock => {}
         DisplayChange { .. } | DpiChanged { .. } | Resume | ExplorerRestarted => {
             SCREENS_CHANGED.store(true, Ordering::SeqCst);
-            request_relayer(match e {
+            let reason = match e {
                 ExplorerRestarted => "Explorer restarted",
                 Resume => "resume",
                 _ => "display change",
-            });
+            };
+            request_relayer(reason);
+            icon_band::relayout(reason);
         }
-        SettingChange { .. } => request_relayer("settings change"),
+        SettingChange { spi, .. } => {
+            request_relayer("settings change");
+            // SPI_SETWORKAREA: the taskbar moved, resized or auto-hides.
+            if spi == 0x002F {
+                icon_band::relayout("taskbar changed");
+            }
+        }
         Unlock => request_relayer("unlock"),
         DesktopForeground { .. } => request_relayer("Win+D / Show desktop"),
         DesktopWindow { .. } => request_relayer("Explorer changed a desktop window"),
@@ -730,6 +826,9 @@ pub(crate) fn prepare_for_exit(app: &AppHandle) {
     // painted underneath when the windows go.
     #[cfg(windows)]
     wallpaper_backup::restore("Wallsong is quitting");
+    // Your own icon layout, exactly as it was.
+    #[cfg(windows)]
+    icon_band::restore("Wallsong is quitting");
     for (label, window) in app.webview_windows() {
         let _ = label;
         let _ = window.hide();
@@ -746,10 +845,11 @@ fn build_tray(app: &tauri::App, initial: &Value) -> tauri::Result<()> {
     let settings = MenuItem::with_id(app, "settings", "Settings", true, None::<&str>)?;
     let updates = MenuItem::with_id(app, "updates", "Check for updates", true, None::<&str>)?;
     let toggle = MenuItem::with_id(app, "controls", "Show or hide controls", true, None::<&str>)?;
-    let icons = MenuItem::with_id(app, "icons", icons_menu_label(icons_in_dock(initial)), true, None::<&str>)?;
+    let icons = MenuItem::with_id(app, "icons", icons_menu_label(icons_value(initial)), true, None::<&str>)?;
+    let restore_icons = MenuItem::with_id(app, "restoreIcons", "Restore my icon layout", true, None::<&str>)?;
     let devtools = MenuItem::with_id(app, "devtools", "Open devtools", true, None::<&str>)?;
     let quit_item = MenuItem::with_id(app, "quit", "Quit Wallsong", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&search, &settings, &updates, &toggle, &icons, &devtools, &quit_item])?;
+    let menu = Menu::with_items(app, &[&search, &settings, &updates, &toggle, &icons, &restore_icons, &devtools, &quit_item])?;
     app.manage(IconsMenuItem(icons));
     let mut tray = TrayIconBuilder::with_id("wallsong")
         .tooltip("Wallsong")
@@ -772,10 +872,26 @@ fn build_tray(app: &tauri::App, initial: &Value) -> tauri::Result<()> {
             "icons" => {
                 // Same path as a change made in Settings: save, tell every window, apply.
                 // Off the UI thread, like the settings_set command (applying may open windows).
-                let next = if icons_in_dock(&app.state::<Settings>().get()) { "desktop" } else { "dock" };
+                // Bottom band -> my layout -> hidden -> bottom band.
+                let next = match icons_value(&app.state::<Settings>().get()) {
+                    "band" => "desktop",
+                    "desktop" => "dock",
+                    _ => "band",
+                };
                 let app = app.clone();
                 tauri::async_runtime::spawn(async move {
                     if let Err(e) = change_settings(&app, &json!({ "general": { "desktopIcons": next } })) {
+                        log::warn!("couldn't change the desktop icons setting: {e}");
+                    }
+                });
+            }
+            "restoreIcons" => {
+                // Your saved layout comes back and stays: the setting becomes "my layout".
+                let app = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    #[cfg(windows)]
+                    icon_band::restore("Restore my icon layout (tray)");
+                    if let Err(e) = change_settings(&app, &json!({ "general": { "desktopIcons": "desktop" } })) {
                         log::warn!("couldn't change the desktop icons setting: {e}");
                     }
                 });
@@ -1226,6 +1342,21 @@ fn work_area(app: AppHandle) -> Result<[f64; 4], String> {
     }
 }
 
+/// For the icon guard (a separate process without the app): turns the desktop debug log on
+/// when Settings > General > Desktop debug log is on, so what it puts back is logged too.
+pub fn guard_debug_log() {
+    let Ok(base) = std::env::var("APPDATA") else { return };
+    let path = std::path::Path::new(&base).join("app.wallsong.desktop").join("settings.json");
+    let on = std::fs::read_to_string(path)
+        .ok()
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .and_then(|v| v["general"]["desktopDebugLog"].as_bool())
+        .unwrap_or(false);
+    if on {
+        diag::set_enabled(true);
+    }
+}
+
 pub fn run() {
     // If Wallsong crashes, give the desktop icons back before the usual panic report.
     #[cfg(windows)]
@@ -1234,6 +1365,7 @@ pub fn run() {
         std::panic::set_hook(Box::new(move |info| {
             let _ = desktop::set_desktop_icons_visible(true);
             wallpaper_backup::restore("Wallsong crashed");
+            icon_band::restore("Wallsong crashed");
             default_hook(info);
         }));
         // Ctrl+C or closing the terminal (`npm run tauri dev`) gives them back too.
@@ -1242,7 +1374,11 @@ pub fn run() {
         }
     }
 
-    let builder = tauri::Builder::default();
+    let builder = tauri::Builder::default().plugin(
+        tauri::plugin::Builder::<tauri::Wry>::new("video-quality")
+            .js_init_script_on_all_frames(YT_FRAME_SCRIPT)
+            .build(),
+    );
     #[cfg(desktop)]
     let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
 
@@ -1283,12 +1419,15 @@ pub fn run() {
             mini_close,
             mini_place,
             desktop_log,
+            icon_band_state,
+            open_service,
             updater::app_update_state,
             updater::app_update_check,
             updater::app_update_install
         ])
         .setup(|app| {
             let handle = app.handle().clone();
+            let _ = APP.set(handle.clone());
             updater::init(&handle);
             let settings = Settings::load(&handle);
             let initial = settings.get();
@@ -1356,6 +1495,8 @@ pub fn run() {
                 let covers: Vec<desktop::Rect> = wallpaper_windows(&handle).into_iter().map(|(_, r)| r).collect();
                 start_icon_guard();
                 std::thread::spawn(move || wallpaper_backup::take_over(&covers));
+                // The desktop icons: a band along the bottom, your layout, or hidden.
+                icon_band::start(icon_band::Mode::from_setting(Some(icons_value(&initial))));
             }
 
             updater::start(handle);
@@ -1369,7 +1510,10 @@ pub fn run() {
         if let tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit = event {
             apply_icons(false);
             #[cfg(windows)]
-            wallpaper_backup::restore("Wallsong is exiting");
+            {
+                wallpaper_backup::restore("Wallsong is exiting");
+                icon_band::restore("Wallsong is exiting");
+            }
         }
     });
 }

@@ -70,6 +70,8 @@ export function useWorkArea(): WorkArea {
   return area;
 }
 
+export { useIconBand, type IconBand } from "../lib/iconBand";
+
 export function livePosition(ws: WsState | null): number {
   if (!ws) return 0;
   const p = ws.positionMs + (ws.playing ? Date.now() - ws.sampledAtMs : 0);

@@ -1,0 +1,617 @@
+/* Player bar (video) layout. One set of tokens; every piece is placed from the content area
+   (the work area minus the desktop icon band), given in px on .overlay as --X --Y --W --H.
+   --u is 1% of H and --w1 1% of W (positions); --s is the sizing unit: 1% of H, but never
+   below 5.6 px, so the controls stay usable when a tall icon band leaves little room. */
+
+.overlay.vu {
+  /* Shared look */
+  --glass: rgba(20, 20, 24, 0.55);
+  --glass-blur: blur(24px) saturate(140%);
+  --glass-line: rgba(255, 255, 255, 0.1);
+  --glass-hi: rgba(255, 255, 255, 0.12);
+  --t1: #fff;
+  --t2: rgba(255, 255, 255, 0.6);
+  --ic: rgba(255, 255, 255, 0.7);
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --fast: 160ms;
+  --mid: 220ms;
+  --slow: 250ms;
+
+  /* Units */
+  --u: calc(var(--H) / 100);
+  --w1: calc(var(--W) / 100);
+  --s: max(var(--u), 5.6px);
+
+  /* Player bar: about 0.39 W x 0.055 H, centred at 0.55 W, bottom edge at 0.96 H */
+  --bar-w: calc(39 * var(--w1));
+  --bar-h: max(40px, calc(5.5 * var(--s)));
+  --bar-left: calc(var(--X) + 55 * var(--w1) - var(--bar-w) / 2);
+  --bar-top: calc(var(--Y) + 96 * var(--u) - var(--bar-h));
+  --row-h: max(20px, calc(2.6 * var(--s)));
+  --row-top: calc(var(--bar-top) - 1.2 * var(--u) - var(--row-h));
+  --ctl: max(14px, calc(1.8 * var(--s)));
+  --src: max(20px, calc(2.6 * var(--s)));
+  --bar-art: max(26px, calc(3.2 * var(--s)));
+  --row-art: max(26px, calc(3.4 * var(--s)));
+  --tile: max(54px, calc(7.5 * var(--s)));
+
+  /* Centre stage */
+  --stage-x: calc(var(--X) + 55 * var(--w1));
+  --stage-y: calc(var(--Y) + 58 * var(--u));
+
+  font-family: Inter, "Segoe UI", system-ui, sans-serif;
+  color: var(--t1);
+}
+
+.vu-glass {
+  background: var(--glass);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  border: 1px solid var(--glass-line);
+}
+
+/* Zero specificity: every piece's own sizes win. */
+:where(.overlay.vu) button { color: inherit; font-family: inherit; }
+
+/* ---------- song list "Continue Playing" (x 0.15-0.29 W, y 0.28-0.86 H) ---------- */
+
+.vu-list {
+  position: absolute;
+  z-index: 2;
+  left: calc(var(--X) + 15 * var(--w1));
+  top: calc(var(--Y) + 28 * var(--u));
+  width: calc(14 * var(--w1));
+  height: calc(58 * var(--u));
+  perspective: 1200px;
+}
+/* Tilted: hinged on its left edge, turned 18 degrees away, and leaning back 4. */
+.vu-list-tilt {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  transform-origin: left center;
+  transform: rotateY(18deg) rotateX(4deg);
+  transform-style: preserve-3d;
+}
+.vu-list-head {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: calc(0.9 * var(--s));
+  padding: 0 calc(0.4 * var(--s)) calc(1.2 * var(--s));
+}
+.vu-collage {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  flex: none;
+  width: calc(3 * var(--s));
+  height: calc(3 * var(--s));
+  border-radius: 6px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.08);
+}
+.vu-collage img,
+.vu-collage i { width: 100%; height: 100%; object-fit: cover; display: block; }
+.vu-list-titles { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.vu-list-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3em;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  font-weight: 600 !important;
+  font-size: max(13px, calc(2 * var(--s))) !important;
+  white-space: nowrap;
+}
+.vu-list-sub {
+  font-size: max(9.5px, calc(1.3 * var(--s)));
+  font-weight: 400;
+  color: var(--t2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.vu-round {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: max(22px, calc(2.6 * var(--s)));
+  height: max(22px, calc(2.6 * var(--s)));
+  padding: 0;
+  border-radius: 50%;
+  color: var(--ic) !important;
+  cursor: pointer;
+  transition: color var(--fast) var(--ease);
+}
+.vu-round:hover:not(:disabled) { color: var(--t1) !important; }
+.vu-round:disabled { opacity: 0.35; cursor: default; }
+
+.vu-list-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: visible;
+  scrollbar-width: none;
+  padding: calc(0.6 * var(--s)) calc(0.8 * var(--s)) 0 0;
+  transform-style: preserve-3d;
+}
+.vu-list-scroll::-webkit-scrollbar { display: none; }
+.vu-row-item {
+  display: flex;
+  align-items: center;
+  gap: calc(1 * var(--s));
+  width: 100%;
+  height: max(32px, calc(5.2 * var(--s)));
+  padding: 0 calc(0.6 * var(--s));
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--fast) var(--ease), opacity var(--mid) var(--ease), filter var(--mid) var(--ease);
+}
+button.vu-row-item:hover { background: var(--glass-hi); }
+.vu-row-item .art { border-radius: 6px; flex: none; object-fit: cover; }
+.vu-row-text { display: flex; flex-direction: column; min-width: 0; flex: 1; line-height: 1.25; }
+.vu-row-title {
+  font-weight: 600;
+  font-size: max(11px, calc(1.6 * var(--s)));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.vu-row-sub {
+  font-weight: 400;
+  font-size: max(9.5px, calc(1.2 * var(--s)));
+  color: var(--t2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* The song playing: a glass card that sticks out of the list. */
+.vu-current {
+  background: rgba(255, 255, 255, 0.16);
+  border: 1px solid rgba(255, 255, 255, 0.55);
+  border-radius: 12px;
+  box-shadow: 0 0 18px rgba(255, 255, 255, 0.22), 0 0 3px rgba(255, 255, 255, 0.4);
+  transform: scale(1.06) translateZ(20px);
+  margin: calc(0.4 * var(--s)) 0;
+}
+.vu-eq { display: inline-flex; align-items: flex-end; gap: 2px; height: 12px; flex: none; margin-right: 4px; }
+/* Scaled, not resized: the compositor animates it without repainting the overlay. */
+.vu-eq i { width: 3px; height: 100%; border-radius: 1px; background: var(--t1); transform: scaleY(0.3); transform-origin: bottom; }
+.vu-eq.live i { animation: vu-eq 900ms ease-in-out infinite; }
+.vu-eq.live i:nth-child(2) { animation-delay: -300ms; }
+.vu-eq.live i:nth-child(3) { animation-delay: -600ms; }
+@keyframes vu-eq { 0%, 100% { transform: scaleY(0.3); } 50% { transform: scaleY(1); } }
+.vu-list-empty { font-size: max(10px, calc(1.3 * var(--s))); color: var(--t2); padding: 0 calc(0.8 * var(--s)); }
+.vu-thumb {
+  position: absolute;
+  right: 0;
+  top: calc(5 * var(--s));
+  width: 3px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.55);
+  opacity: 0;
+  transition: opacity 300ms var(--ease);
+}
+.vu-thumb.on { opacity: 1; }
+.vu-menu {
+  position: absolute;
+  top: 100%;
+  left: calc(3.9 * var(--s));
+  z-index: 5;
+  min-width: 150px;
+  padding: 5px;
+  border-radius: 12px;
+  animation: vu-pop var(--fast) var(--ease);
+}
+.vu-menu button { display: block; width: 100%; padding: 6px 10px; border: 0; border-radius: 8px; background: none; text-align: left; cursor: pointer; font-size: 12px; }
+.vu-menu button:hover,
+.vu-menu button.on { background: var(--glass-hi); }
+
+/* ---------- icon row (0.012 H above the bar, the bar's width) ---------- */
+
+.vu-dock { position: absolute; inset: 0; pointer-events: none; z-index: 4; }
+.vu-dock > * { pointer-events: auto; }
+.vu-iconrow {
+  position: absolute;
+  left: var(--bar-left);
+  top: var(--row-top);
+  width: var(--bar-w);
+  height: var(--row-h);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  pointer-events: none;
+}
+.vu-iconrow > * { pointer-events: auto; }
+.vu-iconrow-left,
+.vu-iconrow-right { display: flex; align-items: center; }
+.vu-iconrow-right { gap: max(6px, calc(0.8 * var(--s))); }
+.vu-iconrow .vu-ib { width: max(20px, calc(2.4 * var(--s))); height: max(20px, calc(2.4 * var(--s))); }
+.vu-iconrow .vu-ib .icon { width: max(14px, calc(2 * var(--s))); height: max(14px, calc(2 * var(--s))); }
+.vu-dots { display: flex; gap: 8px; padding: 4px 2px; }
+.vu-dots button {
+  width: 6px;
+  height: 6px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.35);
+  cursor: pointer;
+  transition: background var(--fast) var(--ease), transform var(--fast) var(--ease);
+}
+.vu-dots button:hover { transform: scale(1.3); }
+.vu-dots button.on { background: #fff; }
+/* Collapsed: only the bar, plus the button that brings everything back. */
+.vu-dock.collapsed .vu-iconrow-left,
+.vu-dock.collapsed .vu-iconrow-right > :not(.vu-collapse) { visibility: hidden; }
+
+/* Search pill: above the bar, lined up with its left end. */
+.vu-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: calc(17 * var(--w1));
+  height: max(26px, calc(3.6 * var(--s)));
+  padding: 0 12px;
+  border-radius: 999px;
+  color: var(--ic);
+  animation: vu-pop var(--fast) var(--ease);
+}
+/* The old pill's accent ring on focus doesn't belong to this look. */
+.vu-search.search-pill,
+.vu-search.search-pill:focus-within {
+  height: max(26px, calc(3.6 * var(--s)));
+  min-height: 0;
+  padding: 0 12px;
+  gap: 6px;
+  border-radius: 999px;
+  border: 1px solid var(--glass-line);
+  background: var(--glass);
+  color: var(--ic);
+}
+.vu-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: var(--t1);
+  caret-color: var(--t1);
+  font: 600 max(11px, calc(1.4 * var(--s))) / 1 Inter, sans-serif;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+/* ---------- the player bar ---------- */
+
+.vu-bar {
+  position: absolute;
+  left: var(--bar-left);
+  top: var(--bar-top);
+  width: var(--bar-w);
+  height: var(--bar-h);
+  display: flex;
+  align-items: center;
+  gap: max(2px, calc(0.35 * var(--s)));
+  padding: 0 calc(var(--bar-h) * 0.3);
+  border-radius: 999px;
+  overflow: visible;
+}
+.vu-ib {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: calc(var(--ctl) + 8px);
+  height: calc(var(--ctl) + 8px);
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--ic) !important;
+  cursor: pointer;
+  transition: color var(--fast) var(--ease), background var(--fast) var(--ease), opacity var(--fast) var(--ease);
+}
+.vu-ib .icon { width: var(--ctl); height: var(--ctl); }
+.vu-ib:hover:not(:disabled) { color: var(--t1) !important; }
+.vu-ib.on { color: var(--t1) !important; }
+.vu-ib.dim { color: rgba(255, 255, 255, 0.35) !important; }
+.vu-ib:disabled { opacity: 0.35; cursor: default; }
+.vu-ctl { color: var(--t1) !important; }
+.vu-play .icon { width: calc(var(--ctl) * 1.15); height: calc(var(--ctl) * 1.15); }
+.vu-source {
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  border-radius: 7px;
+  margin-right: 2px;
+  transition: transform var(--fast) var(--ease);
+}
+.vu-source:hover { transform: scale(1.06); }
+.vu-art { flex: none; padding: 0; border: 0; background: none; cursor: pointer; margin-left: 4px; }
+.vu-art .art { border-radius: 4px; object-fit: cover; display: block; }
+.vu-now { display: flex; flex-direction: column; flex: 1; min-width: 0; line-height: 1.2; margin: 0 4px; }
+.vu-now-title { font-weight: 600; font-size: max(11px, calc(1.4 * var(--s))); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vu-now-sub { font-weight: 400; font-size: max(9.5px, calc(1.1 * var(--s))); color: var(--t2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* Volume: a thin line with a white knob, then the speaker. */
+.vu-volume { display: flex; align-items: center; gap: 2px; flex: none; }
+.vu-volume.off { opacity: 0.4; }
+.vu-volume input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  width: calc(7 * var(--w1));
+  height: 12px;
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.vu-volume input[type="range"]::-webkit-slider-runnable-track {
+  height: 2px;
+  border-radius: 1px;
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0.85) var(--v), rgba(255, 255, 255, 0.22) var(--v));
+}
+.vu-volume input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 10px;
+  height: 10px;
+  margin-top: -4px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
+}
+
+/* Progress: a 2 px line along the inside of the bar's bottom edge. */
+.vu-progress {
+  position: absolute;
+  left: calc(var(--bar-h) / 2);
+  right: calc(var(--bar-h) / 2);
+  bottom: 0;
+  height: 9px;
+  cursor: default;
+}
+.vu-progress.seekable { cursor: pointer; }
+.vu-progress-track,
+.vu-progress-fill {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 3px;
+  height: 2px;
+  border-radius: 1px;
+}
+.vu-progress-track { background: rgba(255, 255, 255, 0.2); }
+.vu-progress-fill { background: rgba(255, 255, 255, 0.8); transform-origin: left; transform: scaleX(0); }
+.vu-progress-time {
+  position: absolute;
+  bottom: 12px;
+  transform: translateX(-50%);
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: rgba(20, 20, 24, 0.8);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* ---------- source menu (opens upward from the source button) ---------- */
+
+.vu-source-menu {
+  position: absolute;
+  z-index: 6;
+  left: var(--bar-left);
+  bottom: calc(100vh - var(--bar-top) + 8px);
+  width: max(200px, calc(13 * var(--w1)));
+  max-height: calc(var(--bar-top) - var(--Y) - 16px);
+  overflow-y: auto;
+  scrollbar-width: none;
+  padding: 6px;
+  border-radius: 16px;
+  animation: vu-rise var(--fast) var(--ease);
+}
+.vu-src-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: max(30px, calc(4.2 * var(--s)));
+  padding: 0 8px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+  font-size: max(11.5px, calc(1.4 * var(--s)));
+  font-weight: 400;
+}
+.vu-src-row span:not(.svc-icon) { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vu-src-row:hover { background: rgba(255, 255, 255, 0.07); }
+.vu-src-row.on { background: var(--glass-hi); }
+.vu-source-menu hr { border: 0; height: 1px; margin: 5px 8px; background: rgba(255, 255, 255, 0.1); }
+
+/* App icons: official colour in a rounded square. */
+.svc-icon { position: relative; flex: none; display: grid; place-items: center; border-radius: 22%; overflow: visible; }
+.svc-icon > svg:first-child { width: 78%; height: 78%; }
+.svc-apple { background: linear-gradient(180deg, #fb5c74, #fa233b); }
+.svc-spotify { background: #1db954; }
+.svc-ytmusic { background: #ff0000; }
+.svc-soundcloud { background: linear-gradient(180deg, #ff8800, #ff3300); }
+.svc-amazon { background: linear-gradient(135deg, #0f2c4f, #1a98ff 60%, #25d1da); }
+.svc-auto { color: var(--ic); }
+.svc-auto svg { width: 80%; height: 80%; }
+.svc-app { background: rgba(255, 255, 255, 0.16); font-size: 11px; font-weight: 600; }
+.svc-web { position: absolute; right: -3px; bottom: -3px; width: 52%; height: 52%; padding: 1px; border-radius: 50%; background: #2b2b33; color: #fff; }
+
+/* ---------- search results card (grows up into the centre stage) ---------- */
+
+.vu-results {
+  --card-w: max(380px, calc(30 * var(--w1)));
+  --card-h: max(250px, calc(30 * var(--u)));
+  position: absolute;
+  z-index: 5;
+  left: calc(var(--stage-x) - var(--card-w) / 2);
+  top: max(calc(var(--Y) + 8px), min(calc(var(--stage-y) - var(--card-h) / 2), calc(var(--row-top) - 8px - var(--card-h))));
+  width: var(--card-w);
+  height: var(--card-h);
+  padding: max(12px, calc(1.8 * var(--s)));
+  border-radius: 18px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.25) transparent;
+  transform-origin: 50% 100%;
+  animation: vu-grow var(--fast) var(--ease);
+  transition: opacity var(--slow) var(--ease), filter var(--slow) var(--ease);
+}
+.vu-results.leaving { opacity: 0; filter: blur(8px); pointer-events: none; }
+.vu-results h3 { margin: 0 0 8px; font-size: max(12px, calc(1.6 * var(--s))); font-weight: 600; }
+.vu-results h3:not(:first-child) { margin-top: 14px; }
+.vu-results-note { color: var(--t2); font-size: 12px; margin: 0; }
+.vu-top { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.vu-tile,
+.vu-artist {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  min-width: 0;
+  padding: 6px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  cursor: pointer;
+  text-align: left;
+  transition: background var(--fast) var(--ease);
+}
+.vu-tile:hover,
+.vu-artist:hover,
+.vu-song:hover { background: var(--glass-hi); }
+.vu-tile .art { border-radius: 8px; object-fit: cover; margin-bottom: 3px; }
+/* Pictures still loading show a faint glass square or circle, not nothing. */
+.vu-results .art { background: rgba(255, 255, 255, 0.08); }
+.vu-tile .art[style*="50%"] { border-radius: 50%; }
+.vu-tile-title { max-width: 100%; font-weight: 600; font-size: max(10.5px, calc(1.3 * var(--s))); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vu-tile-sub { max-width: 100%; font-weight: 400; font-size: max(9.5px, calc(1.1 * var(--s))); color: var(--t2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vu-side { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; padding-bottom: 2px; }
+.vu-side::-webkit-scrollbar { display: none; }
+.vu-side .vu-tile { flex: none; width: calc(var(--tile) + 12px); }
+.vu-artist { flex: none; align-items: center; width: calc(var(--tile) + 12px); }
+.vu-artist span { max-width: 100%; font-size: max(10px, calc(1.2 * var(--s))); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vu-songs { display: flex; flex-direction: column; }
+.vu-song {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 6px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  cursor: pointer;
+  text-align: left;
+}
+.vu-song .art { border-radius: 6px; object-fit: cover; flex: none; }
+.vu-song-time,
+.vu-track-no { flex: none; color: var(--t2); font-size: 11px; font-variant-numeric: tabular-nums; }
+.vu-track-no { width: 1.6em; text-align: right; }
+
+/* ---------- album cover flow ---------- */
+
+.vu-flow-wrap { --cw: max(150px, calc(13 * var(--w1))); --ch: max(190px, calc(27 * var(--s))); }
+.vu-flow {
+  position: relative;
+  height: calc(var(--ch) + 8px);
+  perspective: 900px;
+  outline: none;
+  overflow: hidden;
+}
+.vu-cover {
+  position: absolute;
+  top: 4px;
+  left: calc(50% - var(--cw) / 2);
+  width: var(--cw);
+  height: var(--ch);
+  display: flex;
+  flex-direction: column;
+  padding: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 14px;
+  background: rgba(30, 32, 40, 0.75);
+  cursor: pointer;
+  transition: transform 300ms var(--ease), background 300ms var(--ease), border-color 300ms var(--ease), box-shadow 300ms var(--ease);
+}
+.vu-cover .art { flex: 1; width: 100% !important; height: auto !important; aspect-ratio: 1; border-radius: 9px; object-fit: cover; }
+.vu-cover.center {
+  background: rgba(80, 160, 220, 0.35);
+  border: 2px solid rgba(150, 210, 255, 0.85);
+  box-shadow: 0 0 22px rgba(90, 170, 240, 0.45);
+}
+.vu-cover-strip { display: flex; flex-direction: column; gap: 1px; padding: 6px 2px 2px; text-align: left; min-width: 0; }
+.vu-cover-strip b { font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vu-cover-strip span { font-size: 10.5px; color: var(--t2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vu-cover:not(.center) .vu-cover-strip { opacity: 0.6; }
+.vu-flow-tracks { margin-top: 8px; }
+
+/* ---------- "Starting on" card ---------- */
+
+.vu-starting {
+  --card-w: max(170px, calc(13 * var(--w1)));
+  --start-art: calc(var(--card-w) - 28px);
+  position: absolute;
+  z-index: 5;
+  left: calc(var(--stage-x) - var(--card-w) / 2);
+  top: calc(var(--stage-y) - max(230px, calc(30 * var(--u))) / 2);
+  width: var(--card-w);
+  min-height: max(230px, calc(30 * var(--u)));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 14px;
+  border-radius: 22px;
+  background: rgba(120, 120, 128, 0.35);
+  -webkit-backdrop-filter: blur(30px);
+  backdrop-filter: blur(30px);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  text-align: center;
+  pointer-events: none;
+  animation: vu-slide-in var(--mid) var(--ease);
+  transition: opacity 300ms var(--ease);
+}
+.vu-starting.out { opacity: 0; }
+.vu-starting-art { border-radius: 12px !important; object-fit: cover; margin-bottom: 6px; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35); }
+.vu-starting-title { max-width: 100%; font-weight: 600; font-size: max(12px, calc(1.6 * var(--s))); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vu-starting-sub { max-width: 100%; font-size: max(10px, calc(1.2 * var(--s))); color: var(--t2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vu-starting-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  padding: 4px 10px 4px 5px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.55);
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* The picked result flying to the centre. */
+.vu-flyer {
+  position: fixed;
+  z-index: 7;
+  border-radius: 10px;
+  object-fit: cover;
+  pointer-events: none;
+  transition: transform var(--slow) var(--ease), opacity var(--slow) var(--ease);
+}
+
+@keyframes vu-pop { from { opacity: 0; transform: translateY(4px); } }
+@keyframes vu-rise { from { opacity: 0; transform: translateY(8px); } }
+@keyframes vu-grow { from { opacity: 0; transform: translateY(10px) scale(0.97); } }
+@keyframes vu-slide-in { from { opacity: 0; transform: translateX(calc(6 * var(--w1))); } }

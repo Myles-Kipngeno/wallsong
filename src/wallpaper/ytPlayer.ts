@@ -10,7 +10,7 @@
  */
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { desktopLog } from "../lib/desktopDebug";
+import { desktopLog, setVideoReport } from "../lib/desktopDebug";
 
 declare global {
   interface Window {
@@ -80,7 +80,14 @@ export class YtPlayer {
     private readonly events: PlayerEvents,
     /** Mirrors on other screens play silently. */
     private readonly muted = false,
-  ) {}
+  ) {
+    if (!muted)
+      setVideoReport(() => {
+        const p = this.player;
+        if (!p?.getPlaybackQuality) return "no player";
+        return `video ${this.playing ? "playing" : "not playing"} at ${p.getPlaybackQuality()}, loaded ${Math.round((p.getVideoLoadedFraction?.() ?? 0) * 100)}%, host ${this.host.clientWidth}x${this.host.clientHeight}${this.host.classList.contains("hidden") ? " (hidden)" : ""}`;
+      });
+  }
 
   /** Pre-downloads YouTube's IFrame API script so the first play starts without cold script wait. */
   warm(): void {
@@ -128,6 +135,8 @@ export class YtPlayer {
                 resolve();
               },
               onStateChange: (e: any) => this.handleState(index, STATES[e.data] ?? "unstarted"),
+              onPlaybackQualityChange: (e: any) =>
+                desktopLog(`player ${index} quality changed to ${e.data} (host ${this.host.clientWidth}x${this.host.clientHeight}, page ${document.visibilityState})`),
               onError: (e: any) => {
                 desktopLog(`player ${index} error ${e.data}`);
                 if (index === this.active) this.events.onError(Number(e.data));
@@ -146,7 +155,13 @@ export class YtPlayer {
   }
 
   private handleState(index: number, state: PlayerState): void {
-    desktopLog(`player ${index}${index === this.active ? "" : " (old)"} ${state} (${this.decks[index]?.player?.getVideoData?.()?.video_id ?? "?"})`);
+    const p = this.decks[index]?.player;
+    // Quality YouTube picked, what it offers, and the player's size (it picks quality from that).
+    const quality =
+      state === "playing"
+        ? ` quality=${p?.getPlaybackQuality?.() ?? "?"} offered=[${(p?.getAvailableQualityLevels?.() ?? []).join(",")}] iframe=${this.host.clientWidth}x${this.host.clientHeight} css px @${window.devicePixelRatio}x`
+        : "";
+    desktopLog(`player ${index}${index === this.active ? "" : " (old)"} ${state} (${p?.getVideoData?.()?.video_id ?? "?"})${quality}`);
     // The old deck's own events (pausing, stopping) don't concern anyone.
     if (index !== this.active) return;
     this.playing = state === "playing";

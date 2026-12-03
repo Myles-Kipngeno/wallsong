@@ -15,6 +15,8 @@ import { Backdrop } from "../components/Backdrop";
 import { LyricsStage } from "../lyrics/LyricsStage";
 import { DEBUG_CLEAN, LYRICS_DEBUG, LyricsDebug, type MotionOptions } from "../lyrics/transitions";
 import { setDesktopDebug } from "../lib/desktopDebug";
+import { contentHeight, useIconBand } from "../lib/iconBand";
+import { GlassPatches } from "../lib/glass";
 import { Controller } from "./controller";
 import { YtPlayer } from "./ytPlayer";
 
@@ -85,6 +87,7 @@ function Scene({
   playing,
   syncSeq,
   audioError,
+  glass = false,
 }: {
   settings: Settings;
   role: DisplayRole;
@@ -96,8 +99,12 @@ function Scene({
   playing: boolean;
   syncSeq: number;
   audioError: string | null;
+  /** Blur under the overlay's glass pieces (the screen the overlay is on). */
+  glass?: boolean;
 }) {
   const palette = usePalette(track?.artwork);
+  // The content area ends where the desktop icon band starts: the clock and lyrics stay above it.
+  const band = useIconBand();
   const [c1, c2, c3] = palette;
   const ly = settings.lyrics;
   const font = fontById(LYRIC_FONTS, ly.font);
@@ -113,10 +120,15 @@ function Scene({
     "--ly-hi": auto ? `color-mix(in srgb, ${c1} 75%, white)` : ly.highlight,
     "--ly-sec": auto ? "rgba(255,255,255,0.85)" : ly.secondary,
     "--video-dim": settings.video.dim,
+    "--content-h": `${contentHeight(band)}px`,
   } as React.CSSProperties;
 
   const withVideo = role !== "lyrics" && showVideo;
   const withWords = role !== "video";
+  // A hidden player still streams and decodes its video: shrink it so YouTube drops to its smallest version.
+  useEffect(() => {
+    videoHost.current?.classList.toggle("hidden", !withVideo);
+  }, [withVideo, videoHost]);
   // Cascade, Tape, Orbit, Slam and Mixed: text size, Orbit look and (optionally) album colours.
   const motion = useMemo<MotionOptions>(
     () => ({ size: ly.size, orbitLook: ly.orbitLook, albumColours: ly.albumColours, accent: c1, secondary: c2 }),
@@ -150,6 +162,7 @@ function Scene({
       )}
       {settings.glow.visible && !clean && <GlowCanvas settings={settings.glow} palette={palette} playing={playing} />}
       {audioError && <p className="status">Glow can't hear the music: {audioError}</p>}
+      {glass && !clean && <GlassPatches />}
     </main>
   );
 }
@@ -271,6 +284,7 @@ export function Wallpaper() {
       playing={playing}
       syncSeq={syncSeq}
       audioError={audioError}
+      glass
     />
   );
 }

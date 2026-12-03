@@ -6,6 +6,10 @@
 .lyrics-stage {
   position: absolute;
   inset: 0;
+  /* In the content area (above the desktop icon band), centred at 0.45 of its height; the
+     styles size themselves from this box. */
+  bottom: auto;
+  height: calc(0.9 * var(--content-h, 100vh));
   pointer-events: none;
   color: var(--ly-text, #fff);
 }

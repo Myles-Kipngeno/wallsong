@@ -192,9 +192,49 @@ fn is_own_session(source: &str) -> bool {
     s.contains("wallsong") || s.contains("webview")
 }
 
+const BROWSERS: [&str; 7] = ["chrome", "msedge", "brave", "firefox", "308046b0af4a39cb", "opera", "vivaldi"];
+
+fn is_browser(source: &str) -> bool {
+    let s = source.to_lowercase();
+    BROWSERS.iter().any(|b| s.contains(b))
+}
+
+/// A service picked in the source menu ("svc:spotify"...), followed through Windows media:
+/// apps by their app id, web players by the browser playing them.
+fn service_session(sessions: &[Session], service: &str) -> Option<Session> {
+    let id_of = |s: &Session| s.SourceAppUserModelId().map(|h| h.to_string().to_lowercase()).unwrap_or_default();
+    let playing = |s: &Session| s.GetPlaybackInfo().and_then(|i| i.PlaybackStatus()).map(|st| st == PlaybackStatus::Playing).unwrap_or(false);
+    let app = |needles: &[&str]| sessions.iter().find(|s| { let id = id_of(s); !is_browser(&id) && needles.iter().any(|n| id.contains(n)) }).cloned();
+    // Windows doesn't say which site a browser's media comes from: prefer the browser whose
+    // window title names the site, then a browser that's playing, then any browser.
+    let web = |site: &str| {
+        let browsers: Vec<&Session> = sessions.iter().filter(|s| is_browser(&id_of(s))).collect();
+        let titled = crate::desktop::browsers_showing(site);
+        browsers
+            .iter()
+            .find(|s| { let id = id_of(s); titled.iter().any(|b| id.contains(b.as_str())) })
+            .or_else(|| browsers.iter().find(|s| playing(s)))
+            .or_else(|| browsers.first())
+            .map(|s| (*s).clone())
+    };
+    match service {
+        "spotify" => app(&["spotify"]),
+        "apple" => app(&["applemusic", "itunes"]),
+        "amazon" => app(&["amazon"]),
+        "soundcloud" => app(&["soundcloud"]).or_else(|| web("soundcloud")),
+        "spotify-web" => web("spotify"),
+        "apple-web" => web("apple music"),
+        _ => None,
+    }
+}
+
 fn pick_session(manager: &SessionManager) -> Option<Session> {
     let sessions = manager.GetSessions().ok()?;
     let pin = pinned();
+    if let Some(service) = pin.as_deref().and_then(|p| p.strip_prefix("svc:")) {
+        let list: Vec<Session> = sessions.into_iter().collect();
+        return service_session(&list, service);
+    }
     if let Some(pin) = &pin {
         // You chose an app in the source menu: follow only that one.
         return sessions.into_iter().find(|s| s.SourceAppUserModelId().map(|h| h.to_string()).ok().as_ref() == Some(pin));

@@ -150,6 +150,8 @@ export type WsCmd =
   | { type: "sleep"; minutes: number }
   /** Shuffles the up-next queue once (Wallsong songs only). */
   | { type: "shuffle" }
+  /** Replaces up next with a fresh set of songs like the one playing. */
+  | { type: "refreshUpNext" }
   | { type: "hello" };
 
 /** Something on the desktop or in a folder (src-tauri/src/shelf.rs). */
