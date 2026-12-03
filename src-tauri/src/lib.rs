@@ -17,6 +17,7 @@
 //! - the icon guard, a second wallsong.exe started through Explorer, gives the
 //!   desktop icons back however this process ends (see main.rs).
 
+mod diag;
 mod lyrics;
 mod meta;
 mod settings;
@@ -30,7 +31,12 @@ mod audio;
 #[cfg(windows)]
 pub mod desktop;
 #[cfg(windows)]
+mod desktop_watch;
+#[cfg(windows)]
 mod media;
+/// Public so the icon guard (main.rs) can put the Windows wallpaper back too.
+#[cfg(windows)]
+pub mod wallpaper_backup;
 #[cfg(windows)]
 mod shelf;
 
@@ -47,8 +53,14 @@ use tauri::{AppHandle, Emitter, Manager, Monitor, PhysicalPosition, PhysicalSize
 
 use settings::Settings;
 
-/// Every window must use the same browser arguments, or WebView2 refuses to open it.
-const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required";
+/// Every window must use the same browser arguments, or WebView2 refuses to open it (they
+/// share one browser process). Setting them replaces wry's defaults, which are kept:
+/// wry 0.57 uses `--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection` plus
+/// `--autoplay-policy=no-user-gesture-required`. Added so the wallpaper never stops painting:
+/// Chromium may decide a window behind the desktop icons is hidden or covered
+/// (CalculateNativeWinOcclusion) and stop rendering or throttle it. One --disable-features only.
+/// Keep tauri.conf.json's `additionalBrowserArgs` the same.
+const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,CalculateNativeWinOcclusion --disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --autoplay-policy=no-user-gesture-required";
 
 /// Parts of the control layer that catch the mouse, in physical screen pixels.
 static HIT_REGIONS: Mutex<Vec<(f64, f64, f64, f64)>> = Mutex::new(Vec::new());
@@ -138,6 +150,7 @@ unsafe extern "system" fn on_console_event(event: u32) -> windows::core::BOOL {
     use windows::Win32::System::Console::{CTRL_BREAK_EVENT, CTRL_CLOSE_EVENT, CTRL_C_EVENT, CTRL_LOGOFF_EVENT, CTRL_SHUTDOWN_EVENT};
     if matches!(event, CTRL_C_EVENT | CTRL_BREAK_EVENT | CTRL_CLOSE_EVENT | CTRL_LOGOFF_EVENT | CTRL_SHUTDOWN_EVENT) {
         apply_icons(false);
+        wallpaper_backup::restore("Ctrl+C, the terminal closing, logoff or shutdown");
     }
     // Not handled here: the default handler still ends the process.
     windows::core::BOOL(0)
@@ -156,6 +169,9 @@ fn apply_icons(hide: bool) {
     if let Err(e) = desktop::set_desktop_icons_visible(!hide) {
         log::warn!("couldn't {} the desktop icons: {e}", if hide { "hide" } else { "show" });
     }
+    // Showing or hiding the icon list doesn't rebuild the desktop, but check the layers anyway.
+    #[cfg(windows)]
+    request_relayer("desktop icons toggled");
 }
 
 /// Re-hides the icons every few seconds while the setting is on.
@@ -280,6 +296,9 @@ fn apply_displays(app: &AppHandle, settings: &Value) {
             .skip_taskbar(true)
             .visible(false)
             .focused(false)
+            // Never transparent behind the content, and no shadow frame around it.
+            .background_color(tauri::window::Color(0, 0, 0, 255))
+            .shadow(false)
             .additional_browser_args(BROWSER_ARGS)
             .build()
         {
@@ -301,6 +320,12 @@ fn apply_displays(app: &AppHandle, settings: &Value) {
     }
     if let Ok(mut t) = MIRROR_DISPLAYS.lock() {
         *t = table;
+    }
+    // Screens switched on or off: black Windows wallpaper exactly where Wallsong is.
+    #[cfg(windows)]
+    {
+        let covers: Vec<desktop::Rect> = wallpaper_windows(app).into_iter().map(|(_, r)| r).collect();
+        std::thread::spawn(move || wallpaper_backup::set_covered(&covers));
     }
 }
 
@@ -336,6 +361,9 @@ fn apply_settings(app: &AppHandle, old: Option<&Value>, value: &Value) {
             });
         }
     }
+    // Settings > General > Desktop debug log.
+    diag::set_enabled(value["general"]["desktopDebugLog"].as_bool().unwrap_or(false));
+
     let awake_changed = old.map_or(true, |o| o["keepAwake"] != value["keepAwake"]);
     if awake_changed {
         KEEP_AWAKE.store(value["keepAwake"].as_bool().unwrap_or(true), Ordering::Relaxed);
@@ -467,25 +495,230 @@ fn start_visibility_watch(app: AppHandle) {
     });
 }
 
-/// Ensures the wallpaper (and any secondary mirror windows) stay attached and layered
-/// behind desktop icons across Explorer refreshes, wallpaper changes, or sleep/wake.
+/// The wallpaper windows (main and mirrors) with the screen each one covers.
 #[cfg(windows)]
-fn start_wallpaper_keeper(app: AppHandle) {
-    std::thread::spawn(move || loop {
-        std::thread::sleep(Duration::from_secs(3));
-        if let (Some(wallpaper), Some(main)) = (
-            app.get_webview_window("wallpaper"),
-            monitors(&app).0.or_else(|| monitors(&app).1.into_iter().next()),
-        ) {
-            desktop::ensure_behind_icons(&wallpaper, rect_of(&main));
+fn wallpaper_windows(app: &AppHandle) -> Vec<(WebviewWindow, desktop::Rect)> {
+    let mut out = Vec::new();
+    if let (Some(win), Some(main)) = (app.get_webview_window("wallpaper"), monitors(app).0.or_else(|| monitors(app).1.into_iter().next())) {
+        out.push((win, rect_of(&main)));
+    }
+    let table = MIRROR_DISPLAYS.lock().map(|t| t.clone()).unwrap_or_default();
+    for (label, key) in table {
+        if let (Some(win), Some(m)) = (app.get_webview_window(&label), find_monitor(app, &key)) {
+            out.push((win, rect_of(&m)));
         }
-        let table = MIRROR_DISPLAYS.lock().map(|t| t.clone()).unwrap_or_default();
-        for (label, key) in table {
-            if let (Some(win), Some(m)) = (app.get_webview_window(&label), find_monitor(&app, &key)) {
-                desktop::ensure_behind_icons(&win, rect_of(&m));
+    }
+    out
+}
+
+#[cfg(windows)]
+fn describe_event(e: &desktop_watch::Event) -> String {
+    use desktop_watch::Event::*;
+    match e {
+        SettingChange { spi, text } => {
+            let name = match spi {
+                0x0014 => " SPI_SETDESKWALLPAPER",
+                0x002F => " SPI_SETWORKAREA",
+                0x0071 => " SPI_SETDESKPATTERN",
+                _ => "",
+            };
+            format!("WM_SETTINGCHANGE spi=0x{spi:X}{name} text={text:?}")
+        }
+        ExplorerRestarted => "TaskbarCreated (Explorer restarted)".into(),
+        DisplayChange { width, height } => format!("WM_DISPLAYCHANGE {width}x{height}"),
+        DpiChanged { dpi } => format!("WM_DPICHANGED dpi={dpi}"),
+        Suspend => "power: suspend".into(),
+        Resume => "power: resume".into(),
+        Lock => "session: lock".into(),
+        Unlock => "session: unlock".into(),
+        EndSession => "WM_ENDSESSION (shutdown or logoff)".into(),
+        DesktopWindow { what, class, hwnd } => format!("desktop window {what}: {class} 0x{hwnd:X}"),
+        DesktopForeground { class } => format!("desktop is foreground ({class}): Win+D / Show desktop / desktop click"),
+    }
+}
+
+/// Screens or scaling may have changed: the watchdog re-reads them.
+#[cfg(windows)]
+static SCREENS_CHANGED: AtomicBool = AtomicBool::new(true);
+#[cfg(windows)]
+static RELAYER: OnceLock<std::sync::mpsc::Sender<&'static str>> = OnceLock::new();
+
+/// Something may have disturbed the desktop layers: check (and repair) them now, and again
+/// shortly after, because Explorer sometimes re-orders its windows a moment later.
+#[cfg(windows)]
+fn request_relayer(reason: &'static str) {
+    if let Some(tx) = RELAYER.get() {
+        let _ = tx.send(reason);
+    }
+}
+
+/// Checks every wallpaper window and repairs what drifted (does nothing when all is right).
+#[cfg(windows)]
+fn relayer_all(app: &AppHandle, reason: &str) {
+    for (win, rect) in wallpaper_windows(app) {
+        match desktop::relayer(&win, rect) {
+            Ok(Some(did)) => diag::log(format!("relayer {} ({reason}): {did}", win.label())),
+            Ok(None) => {}
+            Err(e) => diag::log(format!("relayer {} ({reason}) failed: {e}", win.label())),
+        }
+    }
+}
+
+/// Runs the checks a request asks for: at once, then 150 ms, 600 ms and 2 s later.
+#[cfg(windows)]
+fn start_relayer(app: AppHandle) {
+    use std::sync::mpsc::RecvTimeoutError;
+    use std::time::Instant;
+    let (tx, rx) = std::sync::mpsc::channel::<&'static str>();
+    if RELAYER.set(tx).is_err() {
+        return;
+    }
+    std::thread::spawn(move || {
+        let mut due: Vec<Instant> = Vec::new();
+        let mut reason = "";
+        loop {
+            let wait = due.iter().min().map_or(Duration::from_secs(3600), |t| t.saturating_duration_since(Instant::now()));
+            match rx.recv_timeout(wait) {
+                Ok(r) => {
+                    reason = r;
+                    let now = Instant::now();
+                    due = [0u64, 150, 600, 2000].iter().map(|ms| now + Duration::from_millis(*ms)).collect();
+                }
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => return,
+            }
+            let now = Instant::now();
+            if due.iter().any(|t| *t <= now) {
+                due.retain(|t| *t > now);
+                relayer_all(&app, reason);
             }
         }
     });
+}
+
+/// Everything the desktop watch reports: logged, and the layers re-checked where it matters.
+#[cfg(windows)]
+fn on_desktop_event(e: desktop_watch::Event) {
+    use desktop_watch::Event::*;
+    diag::log(format!("event {}", describe_event(&e)));
+    match e {
+        EndSession => {
+            apply_icons(false);
+            wallpaper_backup::restore("Windows is shutting down or logging off");
+        }
+        Suspend | Lock => {}
+        DisplayChange { .. } | DpiChanged { .. } | Resume | ExplorerRestarted => {
+            SCREENS_CHANGED.store(true, Ordering::SeqCst);
+            request_relayer(match e {
+                ExplorerRestarted => "Explorer restarted",
+                Resume => "resume",
+                _ => "display change",
+            });
+        }
+        SettingChange { .. } => request_relayer("settings change"),
+        Unlock => request_relayer("unlock"),
+        DesktopForeground { .. } => request_relayer("Win+D / Show desktop"),
+        DesktopWindow { .. } => request_relayer("Explorer changed a desktop window"),
+    }
+}
+
+/// Once a second: is every wallpaper window still where it belongs? Repairs what drifted
+/// (a few cheap Win32 calls, nothing when all is right) and logs each change.
+#[cfg(windows)]
+fn start_desktop_watchdog(app: AppHandle) {
+    std::thread::spawn(move || {
+        let mut last: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+        let mut windows: Vec<(WebviewWindow, desktop::Rect)> = Vec::new();
+        let mut checked = 0u32;
+        loop {
+            std::thread::sleep(Duration::from_secs(1));
+            #[cfg(debug_assertions)]
+            run_test_commands(&app);
+            // Screens are re-read every 5 s, or at once after a display change.
+            if SCREENS_CHANGED.swap(false, Ordering::SeqCst) || checked % 5 == 0 {
+                windows = wallpaper_windows(&app);
+            }
+            checked = checked.wrapping_add(1);
+            for (win, rect) in &windows {
+                let h = desktop::health(win, *rect);
+                if diag::enabled() && last.get(win.label()) != Some(&h.summary) {
+                    diag::log(format!("watchdog {}: {} {}", win.label(), if h.ok { "OK" } else { "PROBLEM" }, h.summary));
+                    last.insert(win.label().to_string(), h.summary);
+                }
+                if !h.ok {
+                    match desktop::relayer(win, *rect) {
+                        Ok(Some(did)) => diag::log(format!("watchdog repaired {}: {did}", win.label())),
+                        Ok(None) => {}
+                        Err(e) => diag::log(format!("watchdog couldn't repair {}: {e}", win.label())),
+                    }
+                }
+            }
+        }
+    });
+}
+
+/// Debug builds only, for the desktop flash test: lines of JSON in
+/// %LOCALAPPDATA%\Wallsong\test-commands.jsonl are run once and the file removed.
+/// {"settings": {...}} changes settings like the Settings page, {"ws": {...}} sends a
+/// player command like the controls, {"searchPlay": "query"} plays the songs found,
+/// {"wallpaper": "restore" | "takeover"} switches the black Windows wallpaper off or on,
+/// {"quit": true} quits like the tray menu.
+#[cfg(all(windows, debug_assertions))]
+fn run_test_commands(app: &AppHandle) {
+    let Some(dir) = diag::data_dir() else { return };
+    let path = dir.join("test-commands.jsonl");
+    let Ok(text) = std::fs::read_to_string(&path) else { return };
+    let _ = std::fs::remove_file(&path);
+    for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        let Ok(cmd) = serde_json::from_str::<Value>(line) else {
+            diag::log(format!("test command: not JSON: {line}"));
+            continue;
+        };
+        diag::log(format!("test command: {line}"));
+        if let Some(patch) = cmd.get("settings") {
+            if let Err(e) = change_settings(app, patch) {
+                diag::log(format!("test command: settings failed: {e}"));
+            }
+        }
+        if let Some(ws) = cmd.get("ws") {
+            let _ = app.emit("ws-cmd", ws.clone());
+        }
+        // {"wallpaper": "restore"} gives the Windows wallpaper back for the rest of the run (so a
+        // flash test can see it), {"wallpaper": "takeover"} makes it black again.
+        match cmd.get("wallpaper").and_then(Value::as_str) {
+            Some("restore") => {
+                wallpaper_backup::restore("test command");
+            }
+            Some("takeover") => {
+                let covers: Vec<desktop::Rect> = wallpaper_windows(app).into_iter().map(|(_, r)| r).collect();
+                wallpaper_backup::take_over(&covers);
+            }
+            _ => {}
+        }
+        if cmd.get("quit").and_then(Value::as_bool) == Some(true) {
+            quit(app);
+            return;
+        }
+        if let Some(query) = cmd.get("searchPlay").and_then(Value::as_str) {
+            let (app, query) = (app.clone(), query.to_string());
+            tauri::async_runtime::spawn(async move {
+                match ytmusic::search(&query).await {
+                    Ok(found) => {
+                        let items: Vec<_> = found.top.into_iter().chain(found.songs).filter(|s| s.video_id.is_some()).collect();
+                        diag::log(format!("test command: playing {} songs for {query:?}", items.len()));
+                        let _ = app.emit("ws-cmd", json!({ "type": "playList", "items": items, "start": 0, "shuffle": false }));
+                    }
+                    Err(e) => diag::log(format!("test command: search failed: {e}")),
+                }
+            });
+        }
+    }
+}
+
+/// The page's side of the desktop debug log (visibility, frame gaps, the video player).
+#[tauri::command]
+fn desktop_log(window: WebviewWindow, line: String) {
+    diag::log(format!("page {}: {}", window.label(), line));
 }
 
 // ---------- tray and hotkey ----------
@@ -493,12 +726,14 @@ fn start_wallpaper_keeper(app: AppHandle) {
 pub(crate) fn prepare_for_exit(app: &AppHandle) {
     // Desktop icons come back before anything else.
     apply_icons(false);
+    // Your wallpaper goes back while Wallsong still covers the screen, so it's already
+    // painted underneath when the windows go.
+    #[cfg(windows)]
+    wallpaper_backup::restore("Wallsong is quitting");
     for (label, window) in app.webview_windows() {
         let _ = label;
         let _ = window.hide();
     }
-    #[cfg(windows)]
-    desktop::restore_wallpaper();
 }
 
 fn quit(app: &AppHandle) {
@@ -998,6 +1233,7 @@ pub fn run() {
         let default_hook = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
             let _ = desktop::set_desktop_icons_visible(true);
+            wallpaper_backup::restore("Wallsong crashed");
             default_hook(info);
         }));
         // Ctrl+C or closing the terminal (`npm run tauri dev`) gives them back too.
@@ -1046,6 +1282,7 @@ pub fn run() {
             mini_resize,
             mini_close,
             mini_place,
+            desktop_log,
             updater::app_update_state,
             updater::app_update_check,
             updater::app_update_install
@@ -1056,6 +1293,8 @@ pub fn run() {
             let settings = Settings::load(&handle);
             let initial = settings.get();
             app.manage(settings);
+            // Before anything touches the desktop, so the first embed is logged too.
+            diag::set_enabled(initial["general"]["desktopDebugLog"].as_bool().unwrap_or(false));
 
             // Desktop icons on the desktop: show them now, in case an older build
             // (or one that was killed) left them hidden.
@@ -1097,7 +1336,9 @@ pub fn run() {
                 audio::start(handle.clone());
                 shelf::start_battery_watch(handle.clone());
                 start_visibility_watch(handle.clone());
-                start_wallpaper_keeper(handle.clone());
+                start_relayer(handle.clone());
+                desktop_watch::start(on_desktop_event);
+                start_desktop_watchdog(handle.clone());
             }
 
             #[cfg(not(windows))]
@@ -1107,6 +1348,16 @@ pub fn run() {
             }
 
             apply_settings(&handle, None, &initial);
+
+            // Every wallpaper window is in place: save your Windows wallpaper and make it black
+            // where Wallsong covers it. The icon guard puts it back if this process is ended.
+            #[cfg(windows)]
+            {
+                let covers: Vec<desktop::Rect> = wallpaper_windows(&handle).into_iter().map(|(_, r)| r).collect();
+                start_icon_guard();
+                std::thread::spawn(move || wallpaper_backup::take_over(&covers));
+            }
+
             updater::start(handle);
             Ok(())
         })
@@ -1117,6 +1368,8 @@ pub fn run() {
         // Any normal way out (tray Quit, app.exit, the last window closing) shows the icons.
         if let tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit = event {
             apply_icons(false);
+            #[cfg(windows)]
+            wallpaper_backup::restore("Wallsong is exiting");
         }
     });
 }

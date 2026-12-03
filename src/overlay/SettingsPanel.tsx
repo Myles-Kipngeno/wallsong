@@ -548,6 +548,13 @@ export function SettingsPanel({
                 </button>
               )}
             </div>
+            <h3>Troubleshooting</h3>
+            <Toggle
+              label="Desktop debug log"
+              value={settings.general.desktopDebugLog}
+              onChange={(desktopDebugLog) => void saveSettings({ general: { desktopDebugLog } })}
+            />
+            {settings.general.desktopDebugLog && <p className="set-hint">Writing to %LOCALAPPDATA%\Wallsong\desktop.log. Turn it off when you're done.</p>}
             <p className="set-hint">Ctrl+Alt+Space opens search from anywhere. Quit from the Wallsong icon by the clock.</p>
             <p className="set-hint">Wallsong {updateState?.currentVersion ?? "0.5.4"}</p>
           </>

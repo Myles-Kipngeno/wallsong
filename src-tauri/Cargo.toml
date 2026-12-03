@@ -54,6 +54,13 @@ windows = { version = "0.61", features = [
   # Wallsong's child and survives `tauri dev` rebuilds and End task.
   "Win32_System_Ole",
   "Win32_System_Variant",
+  # Desktop watch: Explorer's desktop windows changing (SetWinEventHook), lock/unlock,
+  # local time for the desktop debug log, and the Windows wallpaper backup.
+  "Win32_UI_Accessibility",
+  "Win32_System_RemoteDesktop",
+  "Win32_System_SystemInformation",
+  "Win32_System_Registry",
+  "Win32_System_LibraryLoader",
 ] }
 
 [profile.release]

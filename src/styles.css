@@ -18,7 +18,9 @@ html, body, #root {
   width: 100%;
   height: 100%;
   overflow: hidden;
-  background: #07070b;
+  /* Opaque black: nothing behind the wallpaper's content is ever see-through.
+     (The overlay and the mini player override this with transparent.) */
+  background: #000;
   color: var(--ink);
   font-family: Inter, "Segoe UI", system-ui, sans-serif;
   user-select: none;

@@ -121,6 +121,8 @@ export interface Settings {
     desktopIcons: "dock" | "desktop";
     /** "auto": download & install on startup; "notify": download & prompt; "off": manual only. */
     autoUpdate: "auto" | "notify" | "off";
+    /** Writes %LOCALAPPDATA%\Wallsong\desktop.log (how the wallpaper sits on the desktop). */
+    desktopDebugLog: boolean;
   };
   dock: {
     /** Folded down to just the song (the chevron). */
@@ -181,7 +183,7 @@ export const DEFAULT_SETTINGS: Settings = {
   controlsDisplay: null,
   keepAwake: true,
   controls: { tilt: true, listCollapsed: false, bottom: "dock" },
-  general: { desktopIcons: "dock", autoUpdate: "auto" },
+  general: { desktopIcons: "dock", autoUpdate: "auto", desktopDebugLog: false },
   dock: {
     folded: false,
     items: DEFAULT_DOCK_ITEMS,

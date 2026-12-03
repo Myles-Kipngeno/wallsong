@@ -14,6 +14,7 @@ import { GlowCanvas } from "../components/GlowCanvas";
 import { Backdrop } from "../components/Backdrop";
 import { LyricsStage } from "../lyrics/LyricsStage";
 import { DEBUG_CLEAN, LYRICS_DEBUG, LyricsDebug, type MotionOptions } from "../lyrics/transitions";
+import { setDesktopDebug } from "../lib/desktopDebug";
 import { Controller } from "./controller";
 import { YtPlayer } from "./ytPlayer";
 
@@ -123,10 +124,14 @@ function Scene({
   );
   // ?lyricsDebug=1&clean=1: only the lyrics, on black (for frame captures).
   const clean = DEBUG_CLEAN;
+  // Settings > General > Desktop debug log: the page reports visibility, frame gaps and the player.
+  const desktopDebug = settings.general.desktopDebugLog;
+  useEffect(() => setDesktopDebug(desktopDebug, videoHost.current), [desktopDebug, videoHost]);
 
   return (
     <main className="stage" style={clean ? { ...style, background: "#000" } : style}>
-      {!clean && <Backdrop artwork={withVideo ? null : (track?.artwork ?? null)} />}
+      {/* The base layer, always drawn under the video: the blurred album art, or black. */}
+      {!clean && <Backdrop artwork={track?.artwork ?? null} />}
       <div className={`video-layer${withVideo && !clean ? " on" : ""}`} aria-hidden="true">
         <div ref={videoHost} className="video-host" />
         <div className="video-shade" />
@@ -184,7 +189,10 @@ export function Wallpaper() {
     controller.current = c;
 
     const sync = () => {
-      setShowVideo(c.mode === "wallsong" && c.visual === "video");
+      // Between songs (the next one's picture not decided yet) the video stays up: the player
+      // keeps the old frame until the new video has painted, then crossfades.
+      const betweenSongs = c.mode === "wallsong" && c.visual === null;
+      setShowVideo((was) => (c.mode === "wallsong" && c.visual === "video") || (betweenSongs && was));
       setTrack(c.track);
       setPlaying(c.isPlaying());
       setSyncSeq(c.syncRevision());

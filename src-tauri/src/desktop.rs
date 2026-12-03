@@ -24,19 +24,19 @@ use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
 use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoUninitialize, IDispatch, IServiceProvider, CLSCTX_ALL, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::Power::{SetThreadExecutionState, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED};
 use windows::Win32::System::Variant::VARIANT;
-use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromRect, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY};
+use windows::Win32::Graphics::Gdi::{ClientToScreen, GetMonitorInfoW, MonitorFromRect, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY};
 use windows::Win32::UI::Shell::{
     IShellBrowser, IShellDispatch2, IShellFolderViewDual, IShellView, IShellWindows, SHGetSetSettings, ShellWindows, CSIDL_DESKTOP, SHELLSTATEA,
     SID_STopLevelBrowser, SSF_HIDEICONS, SVGIO_BACKGROUND, SWC_DESKTOP, SWFO_NEEDDISPATCH,
     SHQueryUserNotificationState, QUNS_RUNNING_D3D_FULL_SCREEN,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, FindWindowExW, FindWindowW, GetClassNameW, GetCursorPos, GetForegroundWindow, GetParent, GetSystemMetrics, GetWindow,
-    GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindowVisible, IsZoomed, SendMessageTimeoutW,
-    SetLayeredWindowAttributes, SetParent, SetWindowLongPtrW, SetWindowPos, ShowWindow, SystemParametersInfoW, GWLP_HWNDPARENT,
-    GWL_EXSTYLE, GWL_STYLE, GW_HWNDPREV, HWND_TOP, LWA_ALPHA, SMTO_NORMAL, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SPIF_SENDCHANGE,
-    SPI_GETDESKWALLPAPER, SPI_SETDESKWALLPAPER, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
-    SW_HIDE, SW_SHOW, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WS_CHILD, WS_EX_LAYERED, WS_EX_NOREDIRECTIONBITMAP, WS_POPUP,
+    EnumWindows, FindWindowExW, FindWindowW, GetClassNameW, GetClientRect, GetCursorPos, GetForegroundWindow, GetParent, GetSystemMetrics,
+    GetWindow, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindowVisible, IsZoomed, SendMessageTimeoutW,
+    SetLayeredWindowAttributes, SetParent, SetWindowLongPtrW, SetWindowPos, ShowWindow, GWLP_HWNDPARENT, GWL_EXSTYLE, GWL_STYLE, GW_CHILD,
+    GW_HWNDNEXT, GW_HWNDPREV, HWND_TOP, LWA_ALPHA, SMTO_NORMAL, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SWP_FRAMECHANGED, SWP_NOACTIVATE,
+    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, SW_SHOW, SW_SHOWNA, WS_CHILD, WS_EX_LAYERED, WS_EX_NOREDIRECTIONBITMAP,
+    WS_POPUP,
 };
 
 /// Undocumented Progman message that creates the WorkerW layer.
@@ -93,12 +93,18 @@ struct DesktopLayer {
     raised: bool,
 }
 
+/// Asks Explorer to create the wallpaper WorkerW. Only when it's missing: every request makes
+/// Explorer do work (and on 24H2+ leaves another hidden WorkerW behind).
+unsafe fn spawn_workerw(progman: HWND) {
+    let mut result = 0usize;
+    SendMessageTimeoutW(progman, SPAWN_WORKERW, WPARAM(0xD), LPARAM(0x1), SMTO_NORMAL, 1000, Some(&mut result));
+    crate::diag::log("asked Explorer to create the wallpaper WorkerW (0x052C)");
+}
+
 fn desktop_windows() -> Result<(HWND, Found), String> {
     unsafe {
         let progman = FindWindowW(w!("Progman"), PCWSTR::null())
             .map_err(|e| format!("could not find the desktop (Progman): {e}"))?;
-        let mut result = 0usize;
-        SendMessageTimeoutW(progman, SPAWN_WORKERW, WPARAM(0xD), LPARAM(0x1), SMTO_NORMAL, 1000, Some(&mut result));
         let mut found = search_desktop();
         if found.layer.is_none() {
             // Windows 11 24H2 and later: WorkerW lives inside Progman.
@@ -113,15 +119,20 @@ fn resolve_desktop_layer() -> Result<DesktopLayer, String> {
         let progman = FindWindowW(w!("Progman"), PCWSTR::null())
             .map_err(|e| format!("could not find the desktop (Progman): {e}"))?;
         let mut result = 0usize;
-        SendMessageTimeoutW(progman, SPAWN_WORKERW, WPARAM(0xD), LPARAM(0x1), SMTO_NORMAL, 1000, Some(&mut result));
-        let found = search_desktop();
+        let mut found = search_desktop();
         let defview_in_progman = FindWindowExW(Some(progman), None, w!("SHELLDLL_DefView"), PCWSTR::null()).ok();
+        if defview_in_progman.is_none() && found.layer.is_none() {
+            // Classic desktop without its wallpaper WorkerW yet.
+            spawn_workerw(progman);
+            found = search_desktop();
+        }
         let progman_ex = GetWindowLongPtrW(progman, GWL_EXSTYLE) as u32;
         let raised = defview_in_progman.is_some()
             && ((progman_ex & WS_EX_NOREDIRECTIONBITMAP.0) != 0 || found.layer.is_none());
         if raised && FindWindowExW(Some(progman), None, w!("WorkerW"), PCWSTR::null()).is_err() {
             // Ensure the background WorkerW child exists under Progman on 24H2/25H2.
             let _ = SendMessageTimeoutW(progman, SPAWN_WORKERW, WPARAM(0), LPARAM(0), SMTO_NORMAL, 500, Some(&mut result));
+            crate::diag::log("asked Explorer to create the wallpaper WorkerW inside Progman (0x052C)");
         }
         Ok(DesktopLayer {
             progman,
@@ -138,6 +149,41 @@ fn write_attach_log(msg: &str) {
         let _ = std::fs::create_dir_all(&dir);
         let _ = std::fs::write(dir.join("startup.log"), msg);
     }
+}
+
+/// Where the window's client area (what the webview fills) is, in screen pixels.
+unsafe fn client_rect(ours: HWND) -> RECT {
+    let mut c = RECT::default();
+    let _ = GetClientRect(ours, &mut c);
+    let mut origin = POINT::default();
+    let _ = ClientToScreen(ours, &mut origin);
+    RECT { left: origin.x, top: origin.y, right: origin.x + c.right, bottom: origin.y + c.bottom }
+}
+
+unsafe fn client_fits(ours: HWND, rect: Rect) -> bool {
+    let c = client_rect(ours);
+    c.left == rect.x && c.top == rect.y && c.right - c.left == rect.width && c.bottom - c.top == rect.height
+}
+
+/// Sizes the window so its client area, and so the webview, covers `rect` exactly. Tao keeps
+/// a non-client frame on this window (11 px left/right/bottom and 2 px top at 150%), and
+/// without this the old wallpaper showed through that band all the time.
+unsafe fn fit_client(ours: HWND, rect: Rect, insert_after: Option<HWND>) -> bool {
+    let vx = GetSystemMetrics(SM_XVIRTUALSCREEN);
+    let vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
+    for _ in 0..3 {
+        if client_fits(ours, rect) {
+            return true;
+        }
+        let mut w = RECT::default();
+        let _ = GetWindowRect(ours, &mut w);
+        let c = client_rect(ours);
+        let (left, top) = (c.left - w.left, c.top - w.top);
+        let (right, bottom) = (w.right - c.right, w.bottom - c.bottom);
+        let flags = if insert_after.is_some() { SWP_NOACTIVATE } else { SWP_NOACTIVATE | SWP_NOZORDER };
+        let _ = SetWindowPos(ours, insert_after, rect.x - left - vx, rect.y - top - vy, rect.width + left + right, rect.height + top + bottom, flags);
+    }
+    client_fits(ours, rect)
 }
 
 /// Puts a window behind the desktop icons, covering `rect` (physical screen pixels).
@@ -184,8 +230,17 @@ pub fn attach_behind_icons(window: &WebviewWindow, rect: Rect) -> Result<(), Str
             .map_err(|e| format!("could not size the wallpaper: {e}"))?;
 
             // Tell Tauri/Wry/WebView2 the window is visible once (config starts with visible: false).
+            // Showing makes tao re-apply its own window styles, which drops WS_CHILD (and
+            // WS_EX_LAYERED): the window would float as a top-level popup until the next repair.
+            // Put it straight back.
             if !was_visible {
                 let _ = window.show();
+                let style = GetWindowLongPtrW(ours, GWL_STYLE);
+                let child_style = (style & !(WS_POPUP.0 as isize)) | (WS_CHILD.0 as isize);
+                if child_style != style || GetParent(ours).ok() != Some(dl.progman) {
+                    SetWindowLongPtrW(ours, GWL_STYLE, child_style);
+                    let _ = SetParent(ours, Some(dl.progman));
+                }
             }
             if let Some(defview) = dl.defview {
                 let _ = SetWindowPos(
@@ -198,6 +253,7 @@ pub fn attach_behind_icons(window: &WebviewWindow, rect: Rect) -> Result<(), Str
                     SWP_NOACTIVATE | SWP_FRAMECHANGED,
                 );
             }
+            fit_client(ours, rect, dl.defview);
         } else {
             let layer = dl.classic_worker.unwrap_or(dl.progman);
             SetParent(ours, Some(layer)).map_err(|e| format!("could not attach to the desktop: {e}"))?;
@@ -213,7 +269,12 @@ pub fn attach_behind_icons(window: &WebviewWindow, rect: Rect) -> Result<(), Str
             .map_err(|e| format!("could not size the wallpaper: {e}"))?;
             if !was_visible {
                 let _ = window.show();
+                // As above: showing can detach the window again.
+                if GetParent(ours).ok() != Some(layer) {
+                    let _ = SetParent(ours, Some(layer));
+                }
             }
+            fit_client(ours, rect, None);
         }
 
         let after_parent = GetParent(ours).unwrap_or_default();
@@ -248,8 +309,135 @@ pub fn attach_behind_icons(window: &WebviewWindow, rect: Rect) -> Result<(), Str
             after_rect.right - after_rect.left,
             after_rect.bottom - after_rect.top,
         ));
+        crate::diag::log(format!(
+            "embed {} ours={} parent={} visible={} rect={},{} {}x{} layout={}",
+            window.label(),
+            hwnd_str(ours),
+            hwnd_str(after_parent),
+            after_vis,
+            after_rect.left,
+            after_rect.top,
+            after_rect.right - after_rect.left,
+            after_rect.bottom - after_rect.top,
+            layout_name()
+        ));
+        crate::diag::log(format!("  layers after embed: {}", describe_layers(Some(ours))));
     }
     Ok(())
+}
+
+fn hwnd_str(h: HWND) -> String {
+    format!("0x{:X}", h.0 as usize)
+}
+
+/// EnumWindows walks top-level windows front to back.
+unsafe extern "system" fn collect_tops(top: HWND, lparam: LPARAM) -> BOOL {
+    (*(lparam.0 as *mut Vec<HWND>)).push(top);
+    BOOL(1)
+}
+
+/// Which desktop layout Explorer is using, for the log.
+pub fn layout_name() -> &'static str {
+    unsafe {
+        match FindWindowW(w!("Progman"), PCWSTR::null()) {
+            Ok(progman) if FindWindowExW(Some(progman), None, w!("SHELLDLL_DefView"), PCWSTR::null()).is_ok() => "raised (24H2+: SHELLDLL_DefView and WorkerW inside Progman)",
+            Ok(_) => "classic (SHELLDLL_DefView in a top-level WorkerW, wallpaper WorkerW behind it)",
+            Err(_) => "none (no Progman)",
+        }
+    }
+}
+
+/// Progman's child windows front to back, and the top-level Progman/WorkerW windows
+/// in z-order, with class names and handles (for the desktop debug log).
+pub fn describe_layers(ours: Option<HWND>) -> String {
+    unsafe {
+        let Ok(progman) = FindWindowW(w!("Progman"), PCWSTR::null()) else { return "no Progman window".into() };
+        let ex = GetWindowLongPtrW(progman, GWL_EXSTYLE) as u32;
+        let mut s = format!("progman={} ex=0x{:X} children front-to-back:", hwnd_str(progman), ex);
+        let mut child = GetWindow(progman, GW_CHILD).ok().filter(|h| !h.is_invalid());
+        let mut n = 0;
+        while let Some(c) = child {
+            let mark = if Some(c) == ours { " <-OURS" } else { "" };
+            let vis = if IsWindowVisible(c).as_bool() { "" } else { " hidden" };
+            s.push_str(&format!(" [{} {}{}{}]", window_class_name(c), hwnd_str(c), vis, mark));
+            child = GetWindow(c, GW_HWNDNEXT).ok().filter(|h| !h.is_invalid());
+            n += 1;
+            if n > 24 {
+                s.push_str(" ...");
+                break;
+            }
+        }
+        let mut all: Vec<HWND> = Vec::new();
+        let _ = EnumWindows(Some(collect_tops), LPARAM(&mut all as *mut _ as isize));
+        let tops = all.iter().enumerate().filter_map(|(i, h)| {
+            let class = window_class_name(*h);
+            (class == "WorkerW" || class == "Progman").then_some((i, h, class))
+        });
+        s.push_str(&format!(" | top-level z (of {}):", all.len()));
+        for (i, h, class) in tops {
+            let defview = if FindWindowExW(Some(*h), None, w!("SHELLDLL_DefView"), PCWSTR::null()).is_ok() { "+DefView" } else { "" };
+            let mark = if ours.map_or(false, |o| GetParent(o).ok() == Some(*h)) { " <-our parent" } else { "" };
+            let vis = if IsWindowVisible(*h).as_bool() { "" } else { " hidden" };
+            s.push_str(&format!(" #{i} {class} {}{defview}{vis}{mark}", hwnd_str(*h)));
+        }
+        s
+    }
+}
+
+/// The watchdog's view of one wallpaper window: a short description (logged when it
+/// changes) and whether everything is where it should be.
+pub struct Health {
+    pub summary: String,
+    pub ok: bool,
+}
+
+/// Is the window still a child of the expected parent, visible, sized to its monitor,
+/// and in the right z-order slot (directly behind the icons, in front of WorkerW)?
+pub fn health(window: &WebviewWindow, rect: Rect) -> Health {
+    let Ok(ours) = hwnd_of(window) else { return Health { summary: "no window handle".into(), ok: false } };
+    unsafe {
+        let Ok(progman) = FindWindowW(w!("Progman"), PCWSTR::null()) else { return Health { summary: "no Progman".into(), ok: false } };
+        let parent = GetParent(ours).unwrap_or_default();
+        let visible = IsWindowVisible(ours).as_bool();
+        // What matters is the client area: the webview fills it, not the whole window.
+        let r = client_rect(ours);
+        let rect_ok = client_fits(ours, rect);
+        let defview = FindWindowExW(Some(progman), None, w!("SHELLDLL_DefView"), PCWSTR::null()).ok();
+        let (layout, parent_ok, z) = if let Some(defview) = defview {
+            // Raised desktop: Progman's children must run SHELLDLL_DefView, us, then WorkerW.
+            let prev = GetWindow(ours, GW_HWNDPREV).ok().filter(|h| !h.is_invalid());
+            let worker = FindWindowExW(Some(progman), None, w!("WorkerW"), PCWSTR::null()).ok();
+            let worker_behind = worker.map_or(true, |wk| is_below_sibling(wk, ours));
+            let z_ok = prev == Some(defview) && worker_behind;
+            let z = format!(
+                "z: prev={} {} workerW={} {}",
+                prev.map(|p| format!("{} {}", window_class_name(p), hwnd_str(p))).unwrap_or_else(|| "none(top)".into()),
+                if prev == Some(defview) { "ok" } else { "WRONG" },
+                worker.map(hwnd_str).unwrap_or_else(|| "none".into()),
+                if worker_behind { "behind ok" } else { "IN FRONT" }
+            );
+            ("raised", parent == progman, (z_ok, z))
+        } else {
+            // Classic: we live inside the WorkerW behind the icons.
+            let expected = search_desktop().layer;
+            let ok = expected.map_or(false, |e| e == parent) && IsWindowVisible(parent).as_bool();
+            ("classic", ok, (true, format!("z: parent visible={}", IsWindowVisible(parent).as_bool())))
+        };
+        let summary = format!(
+            "layout={layout} ours={} parent={} ({}) visible={} client={},{} {}x{} ({}) {}",
+            hwnd_str(ours),
+            hwnd_str(parent),
+            if parent_ok { "ok" } else { "WRONG" },
+            visible,
+            r.left,
+            r.top,
+            r.right - r.left,
+            r.bottom - r.top,
+            if rect_ok { "ok" } else { "WRONG" },
+            z.1
+        );
+        Health { ok: parent_ok && visible && rect_ok && z.0, summary }
+    }
 }
 
 /// Returns true if `ours` sits below `target_above` in the same parent's child Z-order.
@@ -269,35 +457,65 @@ unsafe fn is_below_sibling(ours: HWND, target_above: HWND) -> bool {
     false
 }
 
-/// Cheap health check called periodically so Explorer restarts, wallpaper refreshes,
-/// or sleep/wake cannot hide or detach the wallpaper layer.
-pub fn ensure_behind_icons(window: &WebviewWindow, rect: Rect) {
-    let Ok(ours) = hwnd_of(window) else { return };
+/// Puts a wallpaper window back where it belongs if anything moved it, doing as little as
+/// possible: nothing at all when it's already right (checked first, a few cheap calls), only
+/// the z-order, size or visibility when one of those drifted, and a full re-attach only when
+/// the window lost its place on the desktop (Explorer restarted, or a new desktop layout).
+/// Never touches the window's styles or the webview. Returns what it did, if anything.
+///
+/// (The old 3-second keeper required WS_EX_LAYERED, which the window doesn't keep, so it
+/// re-parented the window every 3 seconds; each time the old wallpaper flashed through.)
+pub fn relayer(window: &WebviewWindow, rect: Rect) -> Result<Option<String>, String> {
+    let ours = hwnd_of(window)?;
     unsafe {
-        let Ok(progman) = FindWindowW(w!("Progman"), PCWSTR::null()) else { return };
+        let progman = FindWindowW(w!("Progman"), PCWSTR::null()).map_err(|e| format!("no Progman: {e}"))?;
         let parent = GetParent(ours).unwrap_or_default();
-        let visible = IsWindowVisible(ours).as_bool();
-        let defview = FindWindowExW(Some(progman), None, w!("SHELLDLL_DefView"), PCWSTR::null()).ok();
-        let progman_ex = GetWindowLongPtrW(progman, GWL_EXSTYLE) as u32;
+        let mut did: Vec<&str> = Vec::new();
 
-        if let Some(defview) = defview {
-            if (progman_ex & WS_EX_NOREDIRECTIONBITMAP.0) != 0 || parent == progman {
-                let layered = (GetWindowLongPtrW(ours, GWL_EXSTYLE) & (WS_EX_LAYERED.0 as isize)) != 0;
-                // Only check for a background WorkerW that sits *after* SHELLDLL_DefView.
-                let child_worker = FindWindowExW(Some(progman), Some(defview), w!("WorkerW"), PCWSTR::null()).ok();
-                let above_worker = child_worker.map_or(true, |w| !is_below_sibling(ours, w));
-                if visible && parent == progman && layered && is_below_sibling(ours, defview) && above_worker {
-                    return;
+        if let Ok(defview) = FindWindowExW(Some(progman), None, w!("SHELLDLL_DefView"), PCWSTR::null()) {
+            // Raised desktop (24H2+): Progman's children must run SHELLDLL_DefView, us, WorkerW.
+            if parent != progman {
+                attach_behind_icons(window, rect)?;
+                return Ok(Some("re-attached to Progman (it had lost its place)".into()));
+            }
+            let prev = GetWindow(ours, GW_HWNDPREV).ok().filter(|h| !h.is_invalid());
+            if prev != Some(defview) {
+                // Directly behind the icons; no SWP_FRAMECHANGED or SWP_SHOWWINDOW, nothing repaints.
+                SetWindowPos(ours, Some(defview), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
+                    .map_err(|e| format!("couldn't re-order: {e}"))?;
+                did.push("back directly behind the icons");
+            }
+            if !client_fits(ours, rect) {
+                fit_client(ours, rect, Some(defview));
+                did.push("resized so the webview covers the screen");
+            }
+            // A WorkerW still in front of us (Explorer put it between the icons and us): send it behind.
+            let mut worker = FindWindowExW(Some(progman), None, w!("WorkerW"), PCWSTR::null()).ok();
+            for _ in 0..8 {
+                let Some(wk) = worker else { break };
+                if !is_below_sibling(wk, ours) {
+                    let _ = SetWindowPos(wk, Some(ours), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                    did.push("WorkerW sent behind us");
                 }
-                let _ = attach_behind_icons(window, rect);
-                return;
+                worker = FindWindowExW(Some(progman), Some(wk), w!("WorkerW"), PCWSTR::null()).ok();
+            }
+        } else {
+            // Classic desktop: we live inside the WorkerW behind the icons.
+            let expected = search_desktop().layer;
+            if expected.is_none() || expected != Some(parent) || !IsWindowVisible(parent).as_bool() {
+                attach_behind_icons(window, rect)?;
+                return Ok(Some("re-attached to the wallpaper WorkerW".into()));
+            }
+            if !client_fits(ours, rect) {
+                fit_client(ours, rect, None);
+                did.push("resized so the webview covers the screen");
             }
         }
-
-        if visible && !parent.is_invalid() && IsWindowVisible(parent).as_bool() {
-            return;
+        if !IsWindowVisible(ours).as_bool() {
+            let _ = ShowWindow(ours, SW_SHOWNA);
+            did.push("shown again");
         }
-        let _ = attach_behind_icons(window, rect);
+        Ok((!did.is_empty()).then(|| did.join(", ")))
     }
 }
 
@@ -419,23 +637,6 @@ pub fn cursor() -> Option<(i32, i32)> {
 pub fn keep_awake_tick() {
     unsafe {
         SetThreadExecutionState(ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED);
-    }
-}
-
-/// Re-applies the user's own wallpaper so our last frame doesn't stay painted
-/// on the desktop after Wallsong quits.
-pub fn restore_wallpaper() {
-    unsafe {
-        let mut path = [0u16; 260];
-        let read = SystemParametersInfoW(
-            SPI_GETDESKWALLPAPER,
-            path.len() as u32,
-            Some(path.as_mut_ptr() as *mut c_void),
-            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
-        );
-        if read.is_ok() {
-            let _ = SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, Some(path.as_mut_ptr() as *mut c_void), SPIF_SENDCHANGE);
-        }
     }
 }
 
