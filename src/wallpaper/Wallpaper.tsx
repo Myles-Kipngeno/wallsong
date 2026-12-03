@@ -15,7 +15,7 @@ import { Backdrop } from "../components/Backdrop";
 import { LyricsStage } from "../lyrics/LyricsStage";
 import { DEBUG_CLEAN, LYRICS_DEBUG, LyricsDebug, type MotionOptions } from "../lyrics/transitions";
 import { setDesktopDebug } from "../lib/desktopDebug";
-import { contentHeight, useIconBand } from "../lib/iconBand";
+import { contentHeight } from "../lib/shelfLayout";
 import { GlassPatches } from "../lib/glass";
 import { Controller } from "./controller";
 import { YtPlayer } from "./ytPlayer";
@@ -103,8 +103,6 @@ function Scene({
   glass?: boolean;
 }) {
   const palette = usePalette(track?.artwork);
-  // The content area ends where the desktop icon band starts: the clock and lyrics stay above it.
-  const band = useIconBand();
   const [c1, c2, c3] = palette;
   const ly = settings.lyrics;
   const font = fontById(LYRIC_FONTS, ly.font);
@@ -120,7 +118,8 @@ function Scene({
     "--ly-hi": auto ? `color-mix(in srgb, ${c1} 75%, white)` : ly.highlight,
     "--ly-sec": auto ? "rgba(255,255,255,0.85)" : ly.secondary,
     "--video-dim": settings.video.dim,
-    "--content-h": `${contentHeight(band)}px`,
+    // The content area ends above the desktop shelf: the clock and lyrics are placed in it.
+    "--content-h": `${contentHeight(settings)}px`,
   } as React.CSSProperties;
 
   const withVideo = role !== "lyrics" && showVideo;

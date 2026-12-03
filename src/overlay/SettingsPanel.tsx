@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { Depth } from "../lyrics/depth";
+import type { LineLike } from "../lyrics/depth/words";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { MotionStage, TIMELINES, isMotionStyle, type MotionMode, type MotionOptions } from "../lyrics/transitions";
 import { call } from "../lib/bus";
 import { inTauri } from "../lib/native";
@@ -186,8 +188,8 @@ function ColourRow({ label, value, onChange }: { label: string; value: string; o
 
 const pct = (v: number) => `${Math.round(v * 100)}%`;
 
-/** The style gallery: the newest (Cascade, Tape, Orbit, Slam, Mixed, Roll) first. */
-const NEWEST = ["cascade", "tape", "orbit", "slam", "mixed", "roll"];
+/** The style gallery: the newest (Depth, Cascade, Tape, Orbit, Slam, Mixed, Roll) first. */
+const NEWEST = ["depth", "cascade", "tape", "orbit", "slam", "mixed", "roll"];
 const GALLERY = [...NEWEST.map((id) => LYRIC_STYLES.find((s) => s.id === id)!), ...LYRIC_STYLES.filter((s) => !NEWEST.includes(s.id))];
 
 const isSection = (s: string | undefined): s is Section => SECTIONS.some((x) => x.id === s);
@@ -437,16 +439,17 @@ export function SettingsPanel({
               label="Desktop icons"
               value={settings.general.desktopIcons}
               options={[
-                { id: "band", label: "Bottom band" },
+                { id: "shelf", label: "Shelf" },
                 { id: "desktop", label: "Keep my layout" },
                 { id: "dock", label: "Hidden" },
               ]}
               onChange={(desktopIcons) => void saveSettings({ general: { desktopIcons } })}
             />
             <p className="set-hint">
-              Bottom band: your desktop icons sit in neat rows along the bottom of the screen, under the player bar, in your order. They stay real icons: open, drag, rename
-              and right-click them as usual. Your own layout is saved first and comes back exactly when you quit, pick Keep my layout, or use "Restore my icon layout" in the
-              tray menu. Hidden: they open from the Dock's Desktop tile.
+              Shelf: your desktop items in a slim glass shelf along the bottom, with pinned items and stacks. They're still the real items: open, right-click, rename, drag
+              out to Explorer, or drop files on the shelf to copy them to your Desktop. Windows' own icons are hidden meanwhile, and their layout comes back exactly when you
+              quit, pick Keep my layout, or use "Restore my icon layout" in the tray menu. Keep my layout: Windows' icons, untouched. Hidden: they open from the Dock's
+              Desktop tile.
             </p>
           </>
         )}
@@ -600,8 +603,40 @@ const TILE_FRAMES: Record<MotionMode, { timeline: string; timeMs: () => number }
   mixed: { timeline: "mixed", timeMs: () => 4500 },
 };
 
-/** Tiny static sample of each lyric style for the gallery. */
+const DEPTH_SAMPLE: LineLike[] = [{ text: "your words fly up to the stars", startMs: 0 }];
+const DEPTH_WORDS = DEPTH_SAMPLE[0].text.split(" ").length;
+
+/**
+ * Depth, live: the camera flies one word on every 0.9 s. Depth places its words by the
+ * window's size, so it draws on a window-sized frame scaled down into the tile.
+ */
+function DepthPreview() {
+  const frame = useRef<HTMLSpanElement>(null);
+  const [sung, setSung] = useState(1);
+  useEffect(() => {
+    const id = setInterval(() => setSung((s) => (s % DEPTH_WORDS) + 1), 900);
+    return () => clearInterval(id);
+  }, []);
+  useLayoutEffect(() => {
+    const el = frame.current;
+    const tile = el?.parentElement;
+    if (!el || !tile) return;
+    const fit = () => (el.style.transform = `scale(${tile.clientWidth / window.innerWidth}, ${tile.clientHeight / window.innerHeight})`);
+    fit();
+    const ro = new ResizeObserver(fit);
+    ro.observe(tile);
+    return () => ro.disconnect();
+  }, []);
+  return (
+    <span ref={frame} className="tp-depth-frame">
+      <Depth lines={DEPTH_SAMPLE} index={0} sung={sung} />
+    </span>
+  );
+}
+
+/** Tiny static sample of each lyric style for the gallery (Depth and the motion styles move). */
 function StylePreview({ id }: { id: string }) {
+  if (id === "depth") return <DepthPreview />;
   if (isMotionStyle(id)) {
     const f = TILE_FRAMES[id];
     return <MotionStage still lines={TIMELINES[f.timeline].lines} mode={id} timeMs={f.timeMs} options={TILE_OPTIONS} />;

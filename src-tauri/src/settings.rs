@@ -42,7 +42,7 @@ pub fn merge(base: &mut Value, patch: &Value) {
 pub fn migrate(value: &mut Value) -> bool {
     let icons = migrate_icon_switch(value);
     let controls = add_controls_tile(value);
-    let band = migrate_icon_band(value);
+    let band = migrate_desktop_shelf(value);
     let bar = migrate_video_bar(value);
     icons || controls || band || bar
 }
@@ -63,20 +63,28 @@ pub fn migrate_video_bar(value: &mut Value) -> bool {
     true
 }
 
-/// The icon band replaces "hidden in the Dock" as the default. `general.desktopIcons` is now
-/// "band" (rows along the bottom), "desktop" (your own layout) or "dock" (hidden). Done once,
-/// marked by `general.iconBand`: the old default "dock" becomes "band"; "desktop" stays.
-/// Afterwards "dock" is a real choice (Hidden) and sticks.
-pub fn migrate_icon_band(value: &mut Value) -> bool {
+/// The desktop shelf is the default. `general.desktopIcons` is "shelf" (Wallsong's shelf),
+/// "desktop" (Windows' icons, your own layout) or "dock" (hidden). Done once, marked by
+/// `general.desktopShelf`: the bottom band ("band"), no value, and the old default "dock" from
+/// before the band (no `general.iconBand` mark) become "shelf"; "desktop" stays, and so does a
+/// "dock" picked as Hidden later.
+pub fn migrate_desktop_shelf(value: &mut Value) -> bool {
     let Some(root) = value.as_object_mut() else { return false };
     let Some(general) = root.entry("general").or_insert_with(|| json!({})).as_object_mut() else { return false };
-    if general.get("iconBand").and_then(Value::as_bool) == Some(true) {
+    if general.get("desktopShelf").and_then(Value::as_bool) == Some(true) {
         return false;
     }
-    if general.get("desktopIcons").and_then(Value::as_str).map_or(true, |v| v == "dock") {
-        general.insert("desktopIcons".into(), json!("band"));
+    let picked_hidden = general.get("iconBand").and_then(Value::as_bool) == Some(true);
+    match general.get("desktopIcons").and_then(Value::as_str) {
+        None | Some("band") => {
+            general.insert("desktopIcons".into(), json!("shelf"));
+        }
+        Some("dock") if !picked_hidden => {
+            general.insert("desktopIcons".into(), json!("shelf"));
+        }
+        _ => {}
     }
-    general.insert("iconBand".into(), json!(true));
+    general.insert("desktopShelf".into(), json!(true));
     true
 }
 

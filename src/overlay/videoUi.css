@@ -26,7 +26,8 @@
   --bar-w: calc(39 * var(--w1));
   --bar-h: max(40px, calc(5.5 * var(--s)));
   --bar-left: calc(var(--X) + 55 * var(--w1) - var(--bar-w) / 2);
-  --bar-top: calc(var(--Y) + 96 * var(--u) - var(--bar-h));
+  /* Bottom edge at 0.96 H, or 14 px above the desktop shelf when it's on (--bar-bottom). */
+  --bar-top: calc(var(--bar-bottom, calc(var(--Y) + 96 * var(--u))) - var(--bar-h));
   --row-h: max(20px, calc(2.6 * var(--s)));
   --row-top: calc(var(--bar-top) - 1.2 * var(--u) - var(--row-h));
   --ctl: max(14px, calc(1.8 * var(--s)));

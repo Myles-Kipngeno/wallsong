@@ -7,6 +7,8 @@ import { beat } from "../lib/beat";
 import { subscribeFrame } from "../lib/frame";
 import { emojiFor } from "./emoji";
 import { MotionStage, isMotionStyle, type MotionMode, type MotionOptions } from "./transitions";
+import { Depth } from "./depth";
+import type { LineLike } from "./depth/words";
 import "./lyrics.css";
 
 /**
@@ -489,6 +491,20 @@ function Roll({ lines, timeMs, playing = true, syncSeq = 0 }: StyleProps) {
   );
 }
 
+/**
+ * Depth (src/lyrics/depth) reads line starts from time/start/startMs and word starts from
+ * time/start; our lines carry timeMs and words with startMs. Passing our own words keeps its
+ * word count the same as the "sung" count it gets.
+ */
+function toDepthLines(lines: TimedLine[]): LineLike[] {
+  return lines.map((l) => ({ text: l.text, startMs: l.timeMs, words: l.words.map((w) => ({ text: w.text, start: w.startMs })) }));
+}
+
+function DepthStyle({ lines, index, sung }: StyleProps) {
+  const adapted = useMemo(() => toDepthLines(lines), [lines]);
+  return <Depth lines={adapted} index={index} sung={sung} />;
+}
+
 type ClassicStyle = Exclude<LyricStyle, MotionMode>;
 
 const STYLES: Record<ClassicStyle, (p: StyleProps) => React.ReactElement> = {
@@ -503,6 +519,7 @@ const STYLES: Record<ClassicStyle, (p: StyleProps) => React.ReactElement> = {
   chat: Chat,
   icons: Icons,
   roll: Roll,
+  depth: DepthStyle,
 };
 
 const DEFAULT_MOTION: MotionOptions = { size: 1, orbitLook: "flat", albumColours: false, accent: "#ff3d14", secondary: "#e6c02c" };
@@ -598,7 +615,8 @@ function ClassicStage({ lines, style, timeMs, playing = true, syncSeq = 0, class
   if (pos.index < 0 && style !== "roll") return null;
   const Style = STYLES[style] ?? Stack;
   return (
-    <div ref={stageRef} className={`lyrics-stage ${className}`} aria-live="polite">
+    // Depth draws on the whole screen (the passed word flies off the bottom edge).
+    <div ref={stageRef} className={`lyrics-stage${style === "depth" ? " lyrics-stage-full" : ""} ${className}`} aria-live="polite">
       <Style lines={lines} index={pos.index} sung={pos.sung} timeMs={timeMs} playing={playing} syncSeq={syncSeq} />
     </div>
   );

@@ -1,0 +1,38 @@
+/* Depth lyric style. Text size follows --ly-size; set --lt-dp-text to retint (default white). */
+
+
+.lt-depth {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.lt-dp-defs {
+  position: absolute;
+  width: 0;
+  height: 0;
+}
+.lt-dp-word {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: 50% 50%;
+  font-family: Inter, "SF Pro Display", "Segoe UI", sans-serif;
+  font-weight: 800;
+  font-size: calc(17.5vh * var(--ly-size, 1));
+  line-height: 1;
+  letter-spacing: -0.025em;
+  white-space: pre;
+  color: var(--lt-dp-text, #ffffff);
+  text-shadow:
+    0 0 0.22em rgba(255, 255, 255, 0.32),
+    0 0.02em 0.1em rgba(0, 0, 0, 0.35);
+  will-change: transform, opacity;
+}
+.lt-dp-icon {
+  display: inline-block;
+  margin-left: 0.12em;
+  font-size: 0.42em;
+  vertical-align: 0.35em;
+  opacity: 0.9;
+}

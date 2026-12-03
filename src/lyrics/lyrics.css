@@ -14,6 +14,9 @@
   color: var(--ly-text, #fff);
 }
 
+/* Depth uses the whole screen, not the content area. */
+.lyrics-stage.lyrics-stage-full { inset: 0; height: auto; }
+
 .ly { position: absolute; inset: 0; }
 
 /* ---------- Stack ---------- */

@@ -39,7 +39,9 @@ mod media;
 pub mod wallpaper_backup;
 /// Public so the icon guard (main.rs) can put the desktop icon layout back too.
 #[cfg(windows)]
-pub mod icon_band;
+pub mod icon_layout;
+#[cfg(windows)]
+pub mod desktop_shelf;
 #[cfg(windows)]
 mod shelf;
 
@@ -95,31 +97,22 @@ const ICONS_KEEPER_INTERVAL: Duration = Duration::from_secs(3);
 /// The tray's "Desktop icons: ..." item, relabelled when the setting changes.
 struct IconsMenuItem(MenuItem<Wry>);
 
-/// Settings > Desktop > Desktop icons: "band" (rows along the bottom, the default),
-/// "desktop" (your own layout) or "dock" (hidden; reachable from the Dock's Desktop tile).
+/// Settings > Desktop > Desktop icons: "shelf" (Wallsong's desktop shelf, the default),
+/// "desktop" (Windows' icons in your own layout) or "dock" (hidden; reachable from the Dock's Desktop tile).
 fn icons_value(settings: &Value) -> &str {
-    settings["general"]["desktopIcons"].as_str().unwrap_or("band")
+    settings["general"]["desktopIcons"].as_str().unwrap_or("shelf")
 }
 
-/// "Hidden" hides the icon list (the existing hide feature, in either bottom layout).
+/// The shelf and "Hidden" both hide Windows' icon list (the existing hide feature).
 fn hide_icons_setting(settings: &Value) -> bool {
-    icons_value(settings) == "dock"
+    matches!(icons_value(settings), "dock" | "shelf")
 }
 
 fn icons_menu_label(value: &str) -> &'static str {
     match value {
         "desktop" => "Desktop icons: my layout",
         "dock" => "Desktop icons: hidden",
-        _ => "Desktop icons: bottom band",
-    }
-}
-
-/// The band moved or changed size: the control layer keeps clear of it.
-#[cfg(windows)]
-pub(crate) fn icon_band_changed(band: icon_band::Band) {
-    if let Some(app) = APP.get() {
-        // Every window: the controls sit above the band, and so do the clock and lyrics.
-        let _ = app.emit("icon-band", band);
+        _ => "Desktop icons: shelf",
     }
 }
 
@@ -166,13 +159,88 @@ fn open_service(service: String, query: Option<String>, if_closed: bool) -> Resu
     }
 }
 
-/// Where the icon band is (physical pixels; height 0 when there's none).
+// ---------- the desktop shelf (src/desktop_shelf.rs) ----------
+
+#[cfg(not(windows))]
+const NOT_HERE: &str = "the desktop shelf is only on Windows";
+
+/// Everything on the desktop (the shelf groups it).
 #[tauri::command]
-fn icon_band_state() -> Value {
+async fn desktop_items() -> Result<Value, String> {
     #[cfg(windows)]
-    return json!(icon_band::current_band());
+    return Ok(json!(shelf::on_com_thread(desktop_shelf::items).await??));
     #[cfg(not(windows))]
-    json!({ "top": 0, "height": 0, "rows": 0, "perRow": 0 })
+    Err(NOT_HERE.into())
+}
+
+/// Opens a desktop item, as double-clicking it would.
+#[tauri::command]
+async fn desktop_open(id: String) -> Result<(), String> {
+    #[cfg(windows)]
+    return shelf::on_com_thread(move || desktop_shelf::open(&id)).await?;
+    #[cfg(not(windows))]
+    {
+        let _ = id;
+        Err(NOT_HERE.into())
+    }
+}
+
+/// The item's real Windows context menu, at the pointer.
+#[tauri::command]
+async fn desktop_menu(app: AppHandle, id: String) -> Result<Value, String> {
+    #[cfg(windows)]
+    {
+        let _ = app;
+        return Ok(json!(shelf::on_com_thread(move || desktop_shelf::context_menu(&id)).await??));
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (app, id);
+        Err(NOT_HERE.into())
+    }
+}
+
+#[tauri::command]
+async fn desktop_rename(id: String, name: String) -> Result<(), String> {
+    #[cfg(windows)]
+    return shelf::on_com_thread(move || desktop_shelf::rename(&id, &name)).await?;
+    #[cfg(not(windows))]
+    {
+        let _ = (id, name);
+        Err(NOT_HERE.into())
+    }
+}
+
+/// A real Windows drag of the item; the mouse button is still down.
+#[tauri::command]
+async fn desktop_drag_out(app: AppHandle, id: String) -> Result<u32, String> {
+    #[cfg(windows)]
+    return desktop_shelf::on_main_thread(&app, move || desktop_shelf::drag_out(&id)).await?;
+    #[cfg(not(windows))]
+    {
+        let _ = (app, id);
+        Err(NOT_HERE.into())
+    }
+}
+
+/// Files dropped on the shelf are copied to your Desktop.
+#[tauri::command]
+async fn desktop_drop_in(paths: Vec<String>) -> Result<usize, String> {
+    #[cfg(windows)]
+    return shelf::on_com_thread(move || desktop_shelf::copy_in(&paths)).await?;
+    #[cfg(not(windows))]
+    {
+        let _ = paths;
+        Err(NOT_HERE.into())
+    }
+}
+
+#[tauri::command]
+async fn desktop_open_folder() -> Result<(), String> {
+    #[cfg(windows)]
+    return shelf::on_com_thread(desktop_shelf::open_desktop_folder).await?;
+    #[cfg(not(windows))]
+    Err(NOT_HERE.into())
 }
 
 /// The app, for workers that need to tell the windows something.
@@ -231,7 +299,7 @@ unsafe extern "system" fn on_console_event(event: u32) -> windows::core::BOOL {
     if matches!(event, CTRL_C_EVENT | CTRL_BREAK_EVENT | CTRL_CLOSE_EVENT | CTRL_LOGOFF_EVENT | CTRL_SHUTDOWN_EVENT) {
         apply_icons(false);
         wallpaper_backup::restore("Ctrl+C, the terminal closing, logoff or shutdown");
-        icon_band::restore("Ctrl+C, the terminal closing, logoff or shutdown");
+        icon_layout::restore("Ctrl+C, the terminal closing, logoff or shutdown");
     }
     // Not handled here: the default handler still ends the process.
     windows::core::BOOL(0)
@@ -461,10 +529,10 @@ fn apply_settings(app: &AppHandle, old: Option<&Value>, value: &Value) {
         if let Some(item) = app.try_state::<IconsMenuItem>() {
             let _ = item.0.set_text(icons_menu_label(icons_value(value)));
         }
-        // At startup the band worker starts in the saved mode (see setup).
+        // At startup the layout keeper starts in the saved mode (see setup).
         #[cfg(windows)]
         if old.is_some() {
-            icon_band::set_mode(icon_band::Mode::from_setting(Some(icons_value(value))));
+            icon_layout::set_mode(icon_layout::Mode::from_setting(Some(icons_value(value))));
         }
     }
 
@@ -692,7 +760,7 @@ fn on_desktop_event(e: desktop_watch::Event) {
         EndSession => {
             apply_icons(false);
             wallpaper_backup::restore("Windows is shutting down or logging off");
-            icon_band::restore("Windows is shutting down or logging off");
+            icon_layout::restore("Windows is shutting down or logging off");
         }
         Suspend | Lock => {}
         DisplayChange { .. } | DpiChanged { .. } | Resume | ExplorerRestarted => {
@@ -703,15 +771,8 @@ fn on_desktop_event(e: desktop_watch::Event) {
                 _ => "display change",
             };
             request_relayer(reason);
-            icon_band::relayout(reason);
         }
-        SettingChange { spi, .. } => {
-            request_relayer("settings change");
-            // SPI_SETWORKAREA: the taskbar moved, resized or auto-hides.
-            if spi == 0x002F {
-                icon_band::relayout("taskbar changed");
-            }
-        }
+        SettingChange { .. } => request_relayer("settings change"),
         Unlock => request_relayer("unlock"),
         DesktopForeground { .. } => request_relayer("Win+D / Show desktop"),
         DesktopWindow { .. } => request_relayer("Explorer changed a desktop window"),
@@ -828,7 +889,7 @@ pub(crate) fn prepare_for_exit(app: &AppHandle) {
     wallpaper_backup::restore("Wallsong is quitting");
     // Your own icon layout, exactly as it was.
     #[cfg(windows)]
-    icon_band::restore("Wallsong is quitting");
+    icon_layout::restore("Wallsong is quitting");
     for (label, window) in app.webview_windows() {
         let _ = label;
         let _ = window.hide();
@@ -872,11 +933,11 @@ fn build_tray(app: &tauri::App, initial: &Value) -> tauri::Result<()> {
             "icons" => {
                 // Same path as a change made in Settings: save, tell every window, apply.
                 // Off the UI thread, like the settings_set command (applying may open windows).
-                // Bottom band -> my layout -> hidden -> bottom band.
+                // Shelf -> my layout -> hidden -> shelf.
                 let next = match icons_value(&app.state::<Settings>().get()) {
-                    "band" => "desktop",
                     "desktop" => "dock",
-                    _ => "band",
+                    "dock" => "shelf",
+                    _ => "desktop",
                 };
                 let app = app.clone();
                 tauri::async_runtime::spawn(async move {
@@ -890,7 +951,7 @@ fn build_tray(app: &tauri::App, initial: &Value) -> tauri::Result<()> {
                 let app = app.clone();
                 tauri::async_runtime::spawn(async move {
                     #[cfg(windows)]
-                    icon_band::restore("Restore my icon layout (tray)");
+                    icon_layout::restore("Restore my icon layout (tray)");
                     if let Err(e) = change_settings(&app, &json!({ "general": { "desktopIcons": "desktop" } })) {
                         log::warn!("couldn't change the desktop icons setting: {e}");
                     }
@@ -1365,7 +1426,7 @@ pub fn run() {
         std::panic::set_hook(Box::new(move |info| {
             let _ = desktop::set_desktop_icons_visible(true);
             wallpaper_backup::restore("Wallsong crashed");
-            icon_band::restore("Wallsong crashed");
+            icon_layout::restore("Wallsong crashed");
             default_hook(info);
         }));
         // Ctrl+C or closing the terminal (`npm run tauri dev`) gives them back too.
@@ -1381,6 +1442,23 @@ pub fn run() {
     );
     #[cfg(desktop)]
     let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
+
+    // The shelf's icons: http://wallsong-icon.localhost/<id> in WebView2 (see desktop_shelf.rs).
+    #[cfg(windows)]
+    let builder = builder.register_asynchronous_uri_scheme_protocol("wallsong-icon", |_ctx, request, responder| {
+        let path = request.uri().path().to_string();
+        std::thread::spawn(move || {
+            let (status, body, cacheable) = desktop_shelf::serve_icon(&path);
+            let response = tauri::http::Response::builder()
+                .status(status)
+                .header("Content-Type", "image/png")
+                .header("Access-Control-Allow-Origin", "*")
+                .header("Cache-Control", if cacheable { "max-age=31536000, immutable" } else { "no-cache" })
+                .body(body)
+                .unwrap_or_default();
+            responder.respond(response);
+        });
+    });
 
     let app = builder
         .invoke_handler(tauri::generate_handler![
@@ -1419,8 +1497,14 @@ pub fn run() {
             mini_close,
             mini_place,
             desktop_log,
-            icon_band_state,
             open_service,
+            desktop_items,
+            desktop_open,
+            desktop_menu,
+            desktop_rename,
+            desktop_drag_out,
+            desktop_drop_in,
+            desktop_open_folder,
             updater::app_update_state,
             updater::app_update_check,
             updater::app_update_install
@@ -1428,6 +1512,8 @@ pub fn run() {
         .setup(|app| {
             let handle = app.handle().clone();
             let _ = APP.set(handle.clone());
+            #[cfg(windows)]
+            desktop_shelf::remember_main_thread();
             updater::init(&handle);
             let settings = Settings::load(&handle);
             let initial = settings.get();
@@ -1474,6 +1560,7 @@ pub fn run() {
                 media::start(handle.clone());
                 audio::start(handle.clone());
                 shelf::start_battery_watch(handle.clone());
+                desktop_shelf::start_watch();
                 start_visibility_watch(handle.clone());
                 start_relayer(handle.clone());
                 desktop_watch::start(on_desktop_event);
@@ -1495,8 +1582,8 @@ pub fn run() {
                 let covers: Vec<desktop::Rect> = wallpaper_windows(&handle).into_iter().map(|(_, r)| r).collect();
                 start_icon_guard();
                 std::thread::spawn(move || wallpaper_backup::take_over(&covers));
-                // The desktop icons: a band along the bottom, your layout, or hidden.
-                icon_band::start(icon_band::Mode::from_setting(Some(icons_value(&initial))));
+                // Windows' desktop icon layout: saved (shelf, hidden) or put back (my layout).
+                icon_layout::start(icon_layout::Mode::from_setting(Some(icons_value(&initial))));
             }
 
             updater::start(handle);
@@ -1512,7 +1599,7 @@ pub fn run() {
             #[cfg(windows)]
             {
                 wallpaper_backup::restore("Wallsong is exiting");
-                icon_band::restore("Wallsong is exiting");
+                icon_layout::restore("Wallsong is exiting");
             }
         }
     });

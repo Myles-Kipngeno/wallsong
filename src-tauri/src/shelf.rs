@@ -329,7 +329,7 @@ fn top_down_header(width: i32, height: i32) -> BITMAPINFO {
 }
 
 /// Reads a bitmap as 32-bit BGRA, top row first.
-unsafe fn read_bitmap(bitmap: HBITMAP, width: i32, height: i32) -> Option<Vec<u8>> {
+pub(crate) unsafe fn read_bitmap(bitmap: HBITMAP, width: i32, height: i32) -> Option<Vec<u8>> {
     let mut px = vec![0u8; (width * height * 4) as usize];
     let mut header = top_down_header(width, height);
     let dc = GetDC(None);

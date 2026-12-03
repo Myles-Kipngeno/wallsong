@@ -620,6 +620,8 @@ p.empty { margin: 0; padding: 4vh 2vh; text-align: center; color: var(--muted); 
   text-align: center;
 }
 .tp b { display: block; font-weight: 400; }
+/* Depth's live tile: a window-sized frame scaled into the tile (see DepthPreview). */
+.tp-depth-frame { position: absolute; left: 0; top: 0; width: 100vw; height: 100vh; transform-origin: 0 0; pointer-events: none; }
 .tp-stack b { font-family: Nunito, sans-serif; font-weight: 800; font-size: 0.95em; }
 .tp-drop b { font-family: "Barlow Condensed", sans-serif; font-weight: 800; font-size: 1.05em; text-transform: lowercase; }
 .tp-scrawl b { font-family: "Permanent Marker", cursive; transform: rotate(-6deg); color: #fff; text-shadow: 2px 2px 0 #c2185b; }

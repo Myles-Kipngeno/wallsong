@@ -16,7 +16,9 @@ import { IconRow } from "./PlayerBar";
 import { MorePopover, SleepPopover, SourcePopover, TimingPopover, VolumePopover } from "./popovers";
 import { SettingsPanel } from "./SettingsPanel";
 import { Icon } from "./icons";
-import { api, command, useIconBand, useSessions, useWorkArea, useWs } from "./shared";
+import { api, command, useSessions, useWorkArea, useWs } from "./shared";
+import { SHELF, SHELF_ZONE, shelfOn } from "../lib/shelfLayout";
+import { Shelf, shelfHoldsFocus } from "./Shelf";
 import { SearchCard, SongList, SourceMenu, StartingCard, VideoBar, type Starting } from "./VideoUi";
 import { activeService, playsInWallsong, serviceById, sourceName, type ServiceId } from "./services";
 import type { ControlsPopover } from "./tiles/ControlsTile";
@@ -36,12 +38,13 @@ export type Open =
   | "suggestions"
   | "desktop" //                                          the Dock's Desktop panel
   | "addTile" //                                          Edit Dock's "+" picker
-  | "dockMenu" | "pinMenu" | "playerMenu"; //             right-click menus
+  | "dockMenu" | "pinMenu" | "playerMenu" //              right-click menus
+  | "shelf"; //                                           an open stack on the desktop shelf, or its item menu
 
 const SEARCH_DEBOUNCE_MS = 250;
 const SUGGEST_DEBOUNCE_MS = 100;
 /** Clicks on these don't close what's open: the open piece itself, and the buttons that toggle it. */
-const KEEPS_OPEN = ".popover, .pop-trigger, .continue-menu, .suggestions, .search-pill, .context-menu, .floating-pop, .dk-panel, .dk-picker, .vu-source-menu";
+const KEEPS_OPEN = ".popover, .pop-trigger, .continue-menu, .suggestions, .search-pill, .context-menu, .floating-pop, .dk-panel, .dk-picker, .vu-source-menu, .sh-keep";
 /** The popovers that float: from the player menu, the card's buttons, or the Dock's Controls tile. */
 const POPOVERS = ["source", "timing", "sleep", "volume", "more"] as const;
 type PopoverName = (typeof POPOVERS)[number];
@@ -62,7 +65,7 @@ const CARD_RESTORE_MS = 5000;
  */
 function glassPieces(): GlassPiece[] {
   const out: GlassPiece[] = [];
-  document.querySelectorAll<HTMLElement>(".vu-glass, .vu-starting").forEach((el) => {
+  document.querySelectorAll<HTMLElement>(".vu-glass, .vu-starting, .sh-glass").forEach((el) => {
     if (el.closest(".vu-list-tilt")) return;
     const css = getComputedStyle(el);
     if (css.visibility === "hidden" || css.display === "none" || Number(css.opacity) < 0.05) return;
@@ -157,7 +160,6 @@ export default function Overlay() {
   const updateState = useUpdateState();
   const sessions = useSessions();
   const workArea = useWorkArea();
-  const iconBand = useIconBand();
   const lyric = useLyricLine();
   const [c1, c2, c3] = usePalette(ws?.track?.artwork);
   /** The tile (or bar art) the player card grows out of when it opens. */
@@ -318,11 +320,15 @@ export default function Overlay() {
         input.current?.blur();
       }
     };
+    // The shelf's Windows context menu takes the focus while it's up; the shelf stays open for it.
+    const onBlur = () => {
+      if (!shelfHoldsFocus()) closeAll();
+    };
     window.addEventListener("keydown", onKey);
-    window.addEventListener("blur", closeAll);
+    window.addEventListener("blur", onBlur);
     return () => {
       window.removeEventListener("keydown", onKey);
-      window.removeEventListener("blur", closeAll);
+      window.removeEventListener("blur", onBlur);
     };
   }, [open, editing, stack.length, back, close, closeAll]);
 
@@ -636,11 +642,11 @@ export default function Overlay() {
     },
   };
 
-  // The player bar layout works in the content area: the work area minus the desktop icon band.
-  const dpr = window.devicePixelRatio || 1;
-  const bandTop = iconBand.height > 0 ? iconBand.top / dpr : null;
-  const contentBottom = bandTop !== null && bandTop > wy && bandTop <= wy + wh + 1 ? bandTop : wy + wh;
-  const content = { x: wx, y: wy, w: ww, h: Math.max(160, contentBottom - wy) };
+  // The player bar layout works in the content area: the work area minus the shelf zone (106 px)
+  // when the desktop shelf is on. The bar then sits 14 px above the shelf.
+  const withShelf = barMode && shelfOn(settings);
+  const content = { x: wx, y: wy, w: ww, h: Math.max(160, wh - (withShelf ? SHELF_ZONE : 0)) };
+  const shelfTop = wy + wh - SHELF.gap - SHELF.height;
 
   const style = {
     "--c1": c1,
@@ -651,6 +657,7 @@ export default function Overlay() {
     "--Y": `${content.y}px`,
     "--W": `${content.w}px`,
     "--H": `${content.h}px`,
+    ...(withShelf ? { "--bar-bottom": `${shelfTop - SHELF.barGap}px` } : {}),
   } as CSSProperties;
 
   return (
@@ -753,6 +760,8 @@ export default function Overlay() {
             )}
           </div>
         )}
+
+      {withShelf && <Shelf settings={settings} workArea={workArea} open={open} setOpen={setOpen} onToast={showToast} />}
 
       {(toast || ws?.notice) && <div className="toast">{toast ?? ws?.notice}</div>}
 

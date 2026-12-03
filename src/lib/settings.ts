@@ -20,6 +20,7 @@ export const LYRIC_STYLES = [
   { id: "cascade", label: "Cascade", hint: "The line stacks up, the sung word biggest at the bottom" },
   { id: "slam", label: "Slam", hint: "A camera glides over a canvas of words" },
   { id: "mixed", label: "Mixed", hint: "Cascade, Tape, Orbit or Slam, picked line by line" },
+  { id: "depth", label: "Depth", hint: "Fly through the words, one at a time" },
 ] as const;
 
 export type LyricStyle = (typeof LYRIC_STYLES)[number]["id"];
@@ -118,13 +119,24 @@ export interface Settings {
     bottom: "dock" | "bar";
   };
   general: {
-    /** "dock": hidden from the desktop, shown in the Dock's Desktop tile. "desktop": left on the desktop. */
-    /** "band": rows along the bottom (default). "desktop": your own layout. "dock": hidden (in the Dock's Desktop tile). */
-    desktopIcons: "band" | "desktop" | "dock";
+    /**
+     * "shelf": Wallsong's desktop shelf along the bottom, Windows' icons hidden (default).
+     * "desktop": Windows' own icons in your layout. "dock": hidden (in the Dock's Desktop tile).
+     */
+    desktopIcons: "shelf" | "desktop" | "dock";
     /** "auto": download & install on startup; "notify": download & prompt; "off": manual only. */
     autoUpdate: "auto" | "notify" | "off";
     /** Writes %LOCALAPPDATA%\Wallsong\desktop.log (how the wallpaper sits on the desktop). */
     desktopDebugLog: boolean;
+  };
+  /** The desktop shelf. Items are named by their parsing name (full path, or ::{CLSID}). */
+  shelf: {
+    /** Pinned items in order (at most 8). null until you pin or unpin something: then the 8 most-opened, topped up with apps A–Z. */
+    pinned: string[] | null;
+    /** How often each item was opened from the shelf. */
+    opens: Record<string, number>;
+    /** Items you moved to another stack: the stack's name. */
+    stacks: Record<string, string>;
   };
   dock: {
     /** Folded down to just the song (the chevron). */
@@ -185,7 +197,8 @@ export const DEFAULT_SETTINGS: Settings = {
   controlsDisplay: null,
   keepAwake: true,
   controls: { tilt: true, listCollapsed: false, bottom: "bar" },
-  general: { desktopIcons: "band", autoUpdate: "auto", desktopDebugLog: false },
+  general: { desktopIcons: "shelf", autoUpdate: "auto", desktopDebugLog: false },
+  shelf: { pinned: null, opens: {}, stacks: {} },
   dock: {
     folded: false,
     items: DEFAULT_DOCK_ITEMS,
