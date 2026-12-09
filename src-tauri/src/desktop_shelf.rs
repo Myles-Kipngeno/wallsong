@@ -756,6 +756,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "reads this PC's own desktop (expects its Control Panel, folders and shortcuts); run with --ignored"]
     fn enumerates_real_desktop_and_serves_png_icons() {
         let list = tauri::async_runtime::block_on(crate::shelf::on_com_thread(items))
             .expect("COM thread")

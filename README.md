@@ -124,6 +124,16 @@ Use a terminal opened after Rust was installed (it needs `cargo` on the PATH). T
 
 **Browser demo** (no Rust needed): `npm run dev`, then open http://localhost:1420 (the wallpaper) and http://localhost:1420/?view=overlay (the controls) in two tabs. Search and pages show fixed demo results; the desktop, battery, weather and Recycle Bin tiles need the app.
 
+## How changes reach the installed app
+
+Edits on your PC show up at once only in `npm run tauri dev`. The installed Wallsong updates from GitHub:
+
+1. Commit and push to `main`, or merge a pull request into it. Pushes to other branches, and changes to only `.md` files, don't make a release.
+2. GitHub Actions (`.github/workflows/release.yml`) checks the code, builds the installer and publishes it as a new release. This takes about 6–7 minutes. The version number goes up by itself: it's the one in `src-tauri/tauri.conf.json` if that hasn't been released yet, otherwise the next patch after the newest release (0.5.4 → 0.5.5). Raise it in `tauri.conf.json` yourself for a bigger step such as 0.6.0.
+3. The installed app checks for a new release every 3 minutes (and 6 seconds after it starts). It downloads the update, shows "Wallsong v0.5.5 ready · Updating in 6s" with a **Later** button, then installs it and restarts.
+
+So a push usually reaches the desktop in about 10 minutes. To skip the wait, choose **Check for updates** in the tray menu. Settings → General → Auto-updates: **Auto-install** (the default), **Notify** (asks first) or **Manual**.
+
 ## Gate P: v0.5.2 Performance & Efficiency tests on your PC
 
 These can only be proven on real Windows with release builds. Do them in order and tell me which fail.

@@ -18,8 +18,11 @@ use crate::settings::Settings;
 /// Delay after launch before checking so boot audio/SMTC/UI settle first.
 #[cfg(not(debug_assertions))]
 const STARTUP_CHECK_DELAY: Duration = Duration::from_secs(6);
+/// How often to look for a new release. Every push to main publishes one (see
+/// .github/workflows/release.yml), so this decides how soon it reaches the
+/// desktop. A check is one small request for latest.json.
 #[cfg(not(debug_assertions))]
-const PERIODIC_CHECK_INTERVAL: Duration = Duration::from_secs(4 * 60 * 60);
+const PERIODIC_CHECK_INTERVAL: Duration = Duration::from_secs(3 * 60);
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -197,10 +200,14 @@ pub async fn check_and_maybe_download(app: &AppHandle, download: bool, manual: b
     }
     let _guard = CheckGuard(&state.checking);
 
-    publish_status(app, |s| {
-        s.phase = "checking".into();
-        s.error = None;
-    });
+    // Background checks run every few minutes: only a manual check shows
+    // "Checking…", so the UI doesn't flicker (or restart a ready update's notice).
+    if manual {
+        publish_status(app, |s| {
+            s.phase = "checking".into();
+            s.error = None;
+        });
+    }
 
     let updater = match build_updater(app) {
         Ok(u) => u,
@@ -228,10 +235,14 @@ pub async fn check_and_maybe_download(app: &AppHandle, download: bool, manual: b
                 });
                 return Ok(snap);
             }
-            publish_status(app, |s| {
-                s.phase = "error".into();
-                s.error = Some(msg.clone());
-            });
+            // A background check that fails (offline, GitHub busy) just tries
+            // again next time instead of showing an error.
+            if manual {
+                publish_status(app, |s| {
+                    s.phase = "error".into();
+                    s.error = Some(msg.clone());
+                });
+            }
             return Err(msg);
         }
     };

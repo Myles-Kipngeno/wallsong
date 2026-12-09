@@ -1,21 +1,36 @@
 name: Release
 
+# Every push to main (a merged pull request counts) builds and publishes a new
+# release, and installed copies pick it up on their next update check (every few
+# minutes). The version is the one in tauri.conf.json if no release has it yet;
+# otherwise the next patch number after the newest release, so nobody has to bump
+# it by hand. Pushing a tag like v1.2.0 releases exactly that version.
 on:
   push:
     branches:
       - main
     tags:
       - "v*"
+    paths-ignore:
+      - "**/*.md"
+      - "LICENSE"
+      - ".gitignore"
   workflow_dispatch:
 
 permissions:
   contents: write
 
+# One release at a time, so two quick pushes can't pick the same version. A push
+# that arrives while a release is building waits; if several wait, only the newest
+# is built.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
   check-release:
     runs-on: ubuntu-latest
     outputs:
-      should_release: ${{ steps.ver.outputs.should_release }}
       tag: ${{ steps.ver.outputs.tag }}
       version: ${{ steps.ver.outputs.version }}
     steps:
@@ -24,17 +39,29 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          VERSION=$(node -e "console.log(JSON.parse(require('fs').readFileSync('src-tauri/tauri.conf.json','utf8')).version)")
-          TAG="v${VERSION}"
-          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
-          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
-          if [[ "${GITHUB_REF}" == refs/tags/v* ]] || [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
-            echo "should_release=true" >> "$GITHUB_OUTPUT"
-          elif gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
-            echo "should_release=false" >> "$GITHUB_OUTPUT"
+          set -euo pipefail
+          CONF=$(node -e "console.log(JSON.parse(require('fs').readFileSync('src-tauri/tauri.conf.json','utf8')).version)")
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            VERSION="${GITHUB_REF_NAME#v}"
           else
-            echo "should_release=true" >> "$GITHUB_OUTPUT"
+            # Newest version released so far (drafts too, so a half-finished run's
+            # number isn't reused).
+            LATEST=$(gh release list --repo "${GITHUB_REPOSITORY}" --limit 200 --json tagName --jq '.[].tagName' \
+              | { grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' || true; } | sed 's/^v//' | sort -V | tail -n1)
+            NEWEST=$(printf '%s\n%s\n' "${CONF}" "${LATEST}" | sort -V | tail -n1)
+            if [[ -z "${LATEST}" ]]; then
+              VERSION="${CONF}"
+            elif [[ "${CONF}" != "${LATEST}" && "${NEWEST}" == "${CONF}" ]]; then
+              # tauri.conf.json asks for a newer version than any release: use it.
+              VERSION="${CONF}"
+            else
+              IFS=. read -r MAJOR MINOR PATCH <<< "${LATEST}"
+              VERSION="${MAJOR}.${MINOR}.$((PATCH + 1))"
+            fi
           fi
+          echo "Releasing ${VERSION} (tauri.conf.json says ${CONF})"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=v${VERSION}" >> "$GITHUB_OUTPUT"
 
   verify:
     runs-on: windows-latest
@@ -54,7 +81,6 @@ jobs:
 
   release:
     needs: [check-release, verify]
-    if: needs.check-release.outputs.should_release == 'true'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -67,6 +93,15 @@ jobs:
         with:
           workspaces: src-tauri
       - run: npm ci
+      # The build takes its version (and the updater compares versions) from
+      # tauri.conf.json, so stamp this release's number into it.
+      - name: Set the version
+        shell: bash
+        env:
+          VERSION: ${{ needs.check-release.outputs.version }}
+        run: |
+          node -e "const fs=require('fs');const f='src-tauri/tauri.conf.json';const c=JSON.parse(fs.readFileSync(f,'utf8'));c.version=process.env.VERSION;fs.writeFileSync(f,JSON.stringify(c,null,2)+String.fromCharCode(10))"
+          grep '"version"' src-tauri/tauri.conf.json
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
