@@ -472,6 +472,13 @@ export function Shelf({ settings, workArea, open, setOpen, onToast }: Props) {
   const itemProps = (it: DeskItem) => ({
     onClick: () => onClick(it),
     onContextMenu: (e: React.MouseEvent) => void showMenu(it, e),
+    // F2 renames, as on the desktop.
+    onKeyDown: (e: React.KeyboardEvent) => {
+      if (e.key === "F2" && !renaming) {
+        e.preventDefault();
+        startRename(it);
+      }
+    },
     onPointerDown: (e: React.PointerEvent<HTMLElement>) => onPointerDown(it, e),
     onPointerMove,
     onPointerUp: (e: React.PointerEvent<HTMLElement>) => endDrag(e, true),

@@ -43,7 +43,7 @@ use windows::Win32::UI::Shell::{
     IContextMenu, IContextMenu2, IContextMenu3, IEnumIDList, IFileOperation, IFileOperationProgressSink, IShellFolder, IShellItem, IShellItemArray,
     IShellItemImageFactory, IShellLinkW, ILClone, ILFindLastID, ILFree, ILRemoveLastID, SHBindToParent, SHCreateDataObject, SHCreateItemFromParsingName,
     SHCreateShellItemArrayFromIDLists, SHDoDragDrop, SHGetDesktopFolder, SHGetKnownFolderItem, SHGetKnownFolderPath, SHParseDisplayName,
-    SHQueryRecycleBinW, ShellExecuteExW, ShellExecuteW, ShellLink, StrRetToStrW, CMF_NORMAL, CMIC_MASK_PTINVOKE, CMINVOKECOMMANDINFO,
+    SHQueryRecycleBinW, ShellExecuteExW, ShellExecuteW, ShellLink, StrRetToStrW, CMF_CANRENAME, CMF_NORMAL, CMIC_MASK_PTINVOKE, CMINVOKECOMMANDINFO,
     CMINVOKECOMMANDINFOEX, FOF_ALLOWUNDO, FOLDERID_Desktop, FOLDERID_Profile, FOLDERID_PublicDesktop, FileOperation, GCS_VERBW, KF_FLAG_DEFAULT,
     SEE_MASK_INVOKEIDLIST, SHCONTF_FOLDERS, SHCONTF_NONFOLDERS, SHELLEXECUTEINFOW, SHGDNF, SHGDN_FOREDITING, SHGDN_FORPARSING, SHGDN_INFOLDER,
     SHGDN_NORMAL, SHQUERYRBINFO, SIIGBF_ICONONLY,
@@ -489,6 +489,21 @@ pub fn open_desktop_folder() -> Result<(), String> {
 }
 
 /// Renames an item, as Explorer would (the hidden extension stays). Call on a COM thread.
+/// The rename field shows the name as Explorer edits it: without the extension when extensions are
+/// hidden, and always without ".lnk" for a shortcut. RenameItem takes the new name literally, so the
+/// hidden extension goes back on, as Explorer's own rename does ("Notes" -> "Ideas" keeps ".txt").
+fn with_hidden_extension(path: &str, edit_name: &str, new_name: &str) -> String {
+    let Some(ext) = std::path::Path::new(path).extension().and_then(|e| e.to_str()) else {
+        return new_name.to_string();
+    };
+    let shown = edit_name.to_lowercase().ends_with(&format!(".{}", ext.to_lowercase()));
+    if shown {
+        new_name.to_string()
+    } else {
+        format!("{new_name}.{ext}")
+    }
+}
+
 pub fn rename(id: &str, new_name: &str) -> Result<(), String> {
     let item = lookup(id)?;
     if !item.renamable {
@@ -498,7 +513,8 @@ pub fn rename(id: &str, new_name: &str) -> Result<(), String> {
         let op: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_ALL).map_err(|e| e.to_string())?;
         op.SetOperationFlags(FOF_ALLOWUNDO).map_err(|e| e.to_string())?;
         let shell_item: IShellItem = SHCreateItemFromParsingName(&HSTRING::from(item.key.as_str()), None::<&IBindCtx>).map_err(|e| e.to_string())?;
-        op.RenameItem(&shell_item, &HSTRING::from(new_name), None::<&IFileOperationProgressSink>).map_err(|e| e.to_string())?;
+        let new_name = with_hidden_extension(&item.key, &item.edit_name, new_name);
+        op.RenameItem(&shell_item, &HSTRING::from(new_name.as_str()), None::<&IFileOperationProgressSink>).map_err(|e| e.to_string())?;
         op.PerformOperations().map_err(|e| format!("couldn't rename {}: {e}", item.name))?;
         if op.GetAnyOperationsAborted().map(|b| b.as_bool()).unwrap_or(false) {
             return Err("the rename was cancelled".into());
@@ -632,7 +648,9 @@ pub fn context_menu(id: &str) -> Result<MenuResult, String> {
         let parent: IShellFolder = SHBindToParent(pidl.0, Some(&mut child)).map_err(|e| e.to_string())?;
         let cm: IContextMenu = parent.GetUIObjectOf(HWND::default(), &[child as *const ITEMIDLIST], None).map_err(|e| e.to_string())?;
         let menu = CreatePopupMenu().map_err(|e| e.to_string())?;
-        let hr = cm.QueryContextMenu(menu, 0, 1, ID_LAST, CMF_NORMAL);
+        // Windows leaves "Rename" out unless the caller can rename in place: the shelf's own field does.
+        let flags = if item.renamable { CMF_NORMAL | CMF_CANRENAME } else { CMF_NORMAL };
+        let hr = cm.QueryContextMenu(menu, 0, 1, ID_LAST, flags);
         if hr.is_err() {
             let _ = DestroyMenu(menu);
             return Err(format!("no menu for {}", item.name));
@@ -723,6 +741,19 @@ pub async fn on_main_thread<T: Send + 'static>(app: &AppHandle, work: impl FnOnc
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rename_keeps_a_hidden_extension() {
+        // Extensions hidden: the field showed "Notes", the file stays a .txt.
+        assert_eq!(with_hidden_extension(r"C:\D\Notes.txt", "Notes", "Ideas"), "Ideas.txt");
+        // A shortcut never shows ".lnk"; losing it would break the shortcut.
+        assert_eq!(with_hidden_extension(r"C:\D\CapCut.lnk", "CapCut", "Editor"), "Editor.lnk");
+        // Extensions shown: the name is taken as typed, a changed extension included.
+        assert_eq!(with_hidden_extension(r"C:\D\Notes.txt", "Notes.txt", "Ideas.md"), "Ideas.md");
+        // Folders (and anything without an extension) are left alone.
+        assert_eq!(with_hidden_extension(r"C:\D\Projects", "Projects", "Work"), "Work");
+        assert_eq!(with_hidden_extension(r"C:\D\my.folder", "my.folder", "your.folder"), "your.folder");
+    }
 
     #[test]
     fn enumerates_real_desktop_and_serves_png_icons() {
