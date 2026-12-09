@@ -255,13 +255,17 @@ export default function Overlay() {
   const openSearch = useCallback(() => {
     // Collapsed to just the bar: Ctrl+Alt+Space (or search) brings everything back.
     if (collapsedRef.current) void saveSettings({ controls: { listCollapsed: false } });
+    setOpen(null);
     setStack((s) => (s[s.length - 1]?.kind === "search" ? s : [{ kind: "search" }]));
     requestAnimationFrame(() => {
       input.current?.focus();
       input.current?.select();
     });
   }, []);
-  const openSettings = useCallback((section?: string) => setStack([{ kind: "settings", section }]), []);
+  const openSettings = useCallback((section?: string) => {
+    setOpen(null);
+    setStack([{ kind: "settings", section }]);
+  }, []);
 
   const [dismissedUpdate, setDismissedUpdate] = useState<string | null>(null);
   const [updateCountdown, setUpdateCountdown] = useState<number | null>(null);

@@ -15,7 +15,7 @@
 //! - Drag out: SHCreateDataObject + SHDoDragDrop, a real Windows drag.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::c_void;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
@@ -44,9 +44,9 @@ use windows::Win32::UI::Shell::{
     IShellItemImageFactory, IShellLinkW, ILClone, ILFindLastID, ILFree, ILRemoveLastID, SHBindToParent, SHCreateDataObject, SHCreateItemFromParsingName,
     SHCreateShellItemArrayFromIDLists, SHDoDragDrop, SHGetDesktopFolder, SHGetKnownFolderItem, SHGetKnownFolderPath, SHParseDisplayName,
     SHQueryRecycleBinW, ShellExecuteExW, ShellExecuteW, ShellLink, StrRetToStrW, CMF_NORMAL, CMIC_MASK_PTINVOKE, CMINVOKECOMMANDINFO,
-    CMINVOKECOMMANDINFOEX, FOF_ALLOWUNDO, FOLDERID_Desktop, FOLDERID_PublicDesktop, FileOperation, GCS_VERBW, KF_FLAG_DEFAULT, SEE_MASK_INVOKEIDLIST,
-    SHCONTF_FOLDERS, SHCONTF_NONFOLDERS, SHELLEXECUTEINFOW, SHGDNF, SHGDN_FOREDITING, SHGDN_FORPARSING, SHGDN_INFOLDER, SHGDN_NORMAL, SHQUERYRBINFO,
-    SIIGBF_ICONONLY,
+    CMINVOKECOMMANDINFOEX, FOF_ALLOWUNDO, FOLDERID_Desktop, FOLDERID_Profile, FOLDERID_PublicDesktop, FileOperation, GCS_VERBW, KF_FLAG_DEFAULT,
+    SEE_MASK_INVOKEIDLIST, SHCONTF_FOLDERS, SHCONTF_NONFOLDERS, SHELLEXECUTEINFOW, SHGDNF, SHGDN_FOREDITING, SHGDN_FORPARSING, SHGDN_INFOLDER,
+    SHGDN_NORMAL, SHQUERYRBINFO, SIIGBF_ICONONLY,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow, GetCursorPos, GetWindowRect, PostMessageW, RegisterClassW,
@@ -173,11 +173,10 @@ fn desktop_dirs() -> Vec<String> {
 
 /// The virtual items a desktop can show, with whether each shows when the setting has never
 /// been changed (Settings > Personalisation > Themes > Desktop icon settings).
-const DESKTOP_CLSIDS: [(&str, bool); 6] = [
+const DESKTOP_CLSIDS: [(&str, bool); 5] = [
     ("{20D04FE0-3AEA-1069-A2D8-08002B30309D}", false), // This PC
     ("{645FF040-5081-101B-9F08-00AA002F954E}", true),  // Recycle Bin
     ("{5399E694-6CE5-4D6C-8FCE-1D8870FDCBA0}", false), // Control Panel
-    ("{26EE0668-A00A-44D7-9371-BEB064C98683}", false), // Control Panel (category view)
     ("{F02C1A0D-BE21-4350-88B0-7367FC96EF3C}", false), // Network
     ("{59031A47-3F72-44A7-89C5-5595FE6B30EE}", false), // Your user folder
 ];
@@ -186,15 +185,13 @@ const DESKTOP_CLSIDS: [(&str, bool); 6] = [
 fn virtual_shown(key: &str) -> bool {
     let clsid = key.trim_start_matches("::").to_uppercase();
     let Some((_, default)) = DESKTOP_CLSIDS.iter().find(|(c, _)| *c == clsid) else { return false };
-    // Control Panel's category view follows Control Panel's own switch.
-    let setting = if clsid == "{26EE0668-A00A-44D7-9371-BEB064C98683}" { "{5399E694-6CE5-4D6C-8FCE-1D8870FDCBA0}".to_string() } else { clsid };
     let mut value = 0u32;
     let mut size = 4u32;
     let found = unsafe {
         RegGetValueW(
             HKEY_CURRENT_USER,
             &HSTRING::from(r"Software\Microsoft\Windows\CurrentVersion\Explorer\HideDesktopIcons\NewStartPanel"),
-            &HSTRING::from(setting.as_str()),
+            &HSTRING::from(clsid.as_str()),
             RRF_RT_REG_DWORD,
             None,
             Some(&mut value as *mut u32 as *mut c_void),
@@ -275,6 +272,9 @@ pub fn items() -> Result<Vec<DeskItem>, String> {
 
 unsafe fn enumerate() -> Result<Vec<DeskItem>, String> {
     let desktop = SHGetDesktopFolder().map_err(|e| e.to_string())?;
+    let desktop_roots: Vec<PathBuf> = desktop_dirs().into_iter().map(PathBuf::from).collect();
+    let profile_dir = known_folder(&FOLDERID_Profile).map(PathBuf::from);
+    let mut seen = HashSet::new();
     let mut found: Option<IEnumIDList> = None;
     let hr = desktop.EnumObjects(HWND::default(), (SHCONTF_FOLDERS.0 | SHCONTF_NONFOLDERS.0) as u32, &mut found);
     hr.ok().map_err(|e| format!("couldn't list the desktop: {e}"))?;
@@ -288,24 +288,43 @@ unsafe fn enumerate() -> Result<Vec<DeskItem>, String> {
         }
         let pidl = Pidl(one[0]);
         let key = display_name(&desktop, pidl.0, SHGDN_FORPARSING);
-        if key.is_empty() {
+        if key.is_empty() || !seen.insert(key.to_lowercase()) {
             continue;
         }
         let mut attrs = SFGAO_FILESYSTEM;
         let _ = desktop.GetAttributesOf(&[pidl.0 as *const ITEMIDLIST], &mut attrs);
         let filesystem = attrs & SFGAO_FILESYSTEM != 0 && !key.starts_with("::");
-        if !filesystem && !virtual_shown(&key) {
+        let is_user_files = filesystem
+            && profile_dir
+                .as_ref()
+                .is_some_and(|prof| prof.as_os_str().eq_ignore_ascii_case(Path::new(&key).as_os_str()));
+        if filesystem {
+            let in_desktop = Path::new(&key)
+                .parent()
+                .is_some_and(|p| desktop_roots.iter().any(|r| r.as_os_str().eq_ignore_ascii_case(p.as_os_str())));
+            if !in_desktop && !(is_user_files && virtual_shown("{59031A47-3F72-44A7-89C5-5595FE6B30EE}")) {
+                continue;
+            }
+        } else if !virtual_shown(&key) {
             continue;
         }
         let name = display_name(&desktop, pidl.0, SHGDN_NORMAL);
         let edit_name = display_name(&desktop, pidl.0, SHGDNF(SHGDN_INFOLDER.0 | SHGDN_FOREDITING.0));
-        let (kind, version) = if filesystem {
+        let (kind, version) = if filesystem && !is_user_files {
             (kind_of(&key), modified_ms(&key))
         } else {
             let is_bin = key.to_uppercase().contains("645FF040-5081-101B-9F08-00AA002F954E");
             ("system", u64::from(is_bin && recycle_bin_full()))
         };
-        out.push(DeskItem { id: id_of(&key), name: if name.is_empty() { key.clone() } else { name }, edit_name, kind, version, renamable: filesystem, key });
+        out.push(DeskItem {
+            id: id_of(&key),
+            name: if name.is_empty() { key.clone() } else { name },
+            edit_name,
+            kind,
+            version,
+            renamable: filesystem && !is_user_files,
+            key,
+        });
     }
     Ok(out)
 }
@@ -699,4 +718,45 @@ pub async fn on_main_thread<T: Send + 'static>(app: &AppHandle, work: impl FnOnc
     tauri::async_runtime::spawn_blocking(move || rx.recv().map_err(|_| "the main thread didn't answer".to_string()))
         .await
         .map_err(|e| e.to_string())?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn enumerates_real_desktop_and_serves_png_icons() {
+        let list = tauri::async_runtime::block_on(crate::shelf::on_com_thread(items))
+            .expect("COM thread")
+            .expect("desktop_shelf::items");
+        assert!(!list.is_empty(), "expected desktop items on this PC");
+        for it in &list {
+            eprintln!("  item: kind={:<6} name={:<28} key={}", it.kind, it.name, it.key);
+        }
+        assert_eq!(list.iter().filter(|i| i.name == "Control Panel").count(), 1, "Control Panel must not be duplicated");
+        assert!(!list.iter().any(|i| i.key.eq_ignore_ascii_case("C:\\Users\\HomePC\\Downloads")), "non-desktop Downloads namespace must be excluded");
+
+        // Verify kinds cover folders, apps, files, and shown virtual items.
+        assert!(list.iter().any(|i| i.kind == "app"), "expected at least one app shortcut");
+        assert!(list.iter().any(|i| i.kind == "folder"), "expected at least one folder");
+        assert!(list.iter().any(|i| i.kind == "system"), "expected at least one shown virtual item");
+
+        // Verify serve_icon produces valid 48px or 96px PNGs on disk/memory for every item.
+        let mut checked = 0usize;
+        for it in &list {
+            let (status, bytes, cacheable) = serve_icon(&format!("/{}", it.id));
+            assert_eq!(status, 200, "icon HTTP status for {} ({})", it.name, it.id);
+            assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"), "PNG magic missing for {}", it.name);
+            let dec = png::Decoder::new(std::io::Cursor::new(&bytes));
+            let reader = dec.read_info().expect("valid PNG header");
+            let info = reader.info();
+            assert!(info.width == 48 || info.width == 96, "unexpected icon width {} for {}", info.width, it.name);
+            assert_eq!(info.width, info.height, "icon should be square for {}", it.name);
+            if it.kind != "system" {
+                assert!(cacheable);
+            }
+            checked += 1;
+        }
+        assert_eq!(checked, list.len());
+    }
 }

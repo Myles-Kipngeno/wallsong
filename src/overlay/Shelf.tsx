@@ -49,8 +49,8 @@ const FILES = "Files";
 const FIXED = [FOLDERS, APPS, SYSTEM, FILES];
 /** Words that never make a name stack. */
 const STOP_WORDS = new Set(["a", "the", "and", "of", "to", "my", "new", "shortcut"]);
-/** The popover: 4 columns of 76 px cells, 6 px apart, 16 px padding. */
-const POP_WIDTH = 4 * 76 + 3 * 6 + 2 * 16;
+/** The popover: 4 columns of 76 px cells, 6 px apart, 16 px padding, 1 px border. */
+const POP_WIDTH = 4 * 76 + 3 * 6 + 2 * 16 + 2;
 /** Pointer travel (px) before a press becomes a drag. */
 const DRAG_START = 6;
 
@@ -310,14 +310,18 @@ export function Shelf({ settings, workArea, open, setOpen, onToast }: Props) {
   };
 
   // ---------- dragging: between stacks, onto the pins, or out to Windows ----------
-  const drag = useRef<{ item: DeskItem; x: number; y: number; active: boolean; out: boolean } | null>(null);
+  const drag = useRef<{ item: DeskItem; x: number; y: number; active: boolean; out: boolean; over: string | null } | null>(null);
   const [ghost, setGhost] = useState<{ item: DeskItem; x: number; y: number; over: string | null } | null>(null);
   const suppressClick = useRef(false);
 
   const onPointerDown = (it: DeskItem, e: React.PointerEvent<HTMLElement>) => {
     if (e.button !== 0 || renaming) return;
-    drag.current = { item: it, x: e.clientX, y: e.clientY, active: false, out: false };
-    e.currentTarget.setPointerCapture(e.pointerId);
+    drag.current = { item: it, x: e.clientX, y: e.clientY, active: false, out: false, over: null };
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      /* synthetic or inactive pointer */
+    }
   };
   const onPointerMove = (e: React.PointerEvent<HTMLElement>) => {
     const d = drag.current;
@@ -325,11 +329,22 @@ export function Shelf({ settings, workArea, open, setOpen, onToast }: Props) {
     if (!d.active && Math.hypot(e.clientX - d.x, e.clientY - d.y) < DRAG_START) return;
     d.active = true;
     setTip(null);
-    const overShelf = inside(shelfRef.current?.getBoundingClientRect(), e.clientX, e.clientY) || inside(popRef.current?.getBoundingClientRect(), e.clientX, e.clientY);
+    const sRect = shelfRef.current?.getBoundingClientRect();
+    const pRect = popRef.current?.getBoundingClientRect();
+    const inCorridor =
+      !!sRect &&
+      !!pRect &&
+      e.clientY >= pRect.bottom &&
+      e.clientY <= sRect.top &&
+      e.clientX >= Math.min(sRect.left, pRect.left) &&
+      e.clientX <= Math.max(sRect.right, pRect.right);
+    const overShelf = inside(sRect, e.clientX, e.clientY) || inside(pRect, e.clientX, e.clientY) || inCorridor;
     if (!overShelf) {
       // Out of the shelf: from here on it's a real Windows drag (the button is still down).
       d.out = true;
+      d.over = null;
       setGhost(null);
+      if (open === "shelf") setOpen(null);
       try {
         e.currentTarget.releasePointerCapture(e.pointerId);
       } catch {
@@ -340,16 +355,19 @@ export function Shelf({ settings, workArea, open, setOpen, onToast }: Props) {
       return;
     }
     const target = document.elementsFromPoint(e.clientX, e.clientY).find((el) => el instanceof HTMLElement && el.dataset.drop) as HTMLElement | undefined;
-    setGhost({ item: d.item, x: e.clientX, y: e.clientY, over: target?.dataset.drop ?? null });
+    const over = target?.dataset.drop ?? null;
+    d.over = over;
+    setGhost({ item: d.item, x: e.clientX, y: e.clientY, over });
   };
   const endDrag = (e: React.PointerEvent<HTMLElement>, drop: boolean) => {
     const d = drag.current;
     drag.current = null;
     if (!d) return;
     if (d.active) suppressClick.current = true;
-    if (d.active && !d.out && drop && ghost?.over) {
+    const target = d.over ?? ghost?.over ?? null;
+    if (d.active && !d.out && drop && target) {
       const from = isPinned(d.item) ? PINNED : (stacks.find((s) => s.items.some((i) => i.key === d.item.key))?.name ?? null);
-      if (ghost.over !== from) moveTo(d.item, ghost.over);
+      if (target !== from) moveTo(d.item, target);
     }
     setGhost(null);
     try {

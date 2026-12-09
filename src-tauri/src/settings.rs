@@ -215,7 +215,8 @@ mod tests {
     fn migrate_runs_every_step() {
         let mut old = json!({"general": {"hideDesktopIcons": false}, "dock": {"items": [{"type": "nowPlaying"}]}});
         assert!(migrate(&mut old));
-        assert_eq!(old["general"], json!({"desktopIcons": "desktop"}));
+        assert_eq!(old["general"], json!({"desktopIcons": "desktop", "desktopShelf": true}));
+        assert_eq!(old["controls"], json!({"bottom": "bar", "videoBar": true}));
         assert_eq!(old["dock"]["items"], json!([{"type": "nowPlaying"}, {"type": "controls"}]));
         // Up to date: nothing more to do.
         assert!(!migrate(&mut old));
