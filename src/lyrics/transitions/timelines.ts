@@ -1,4 +1,4 @@
-import type { TimedLine } from "../../lib/wordTiming";
+import type { TimedLine } from "../../lib/syllableTiming";
 import type { MotionMode } from "./scene";
 
 /**

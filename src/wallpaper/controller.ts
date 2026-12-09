@@ -1,4 +1,5 @@
 import { call, send } from "../lib/bus";
+import { frameScheduler } from "../lib/frame";
 import type { Lyrics, MusicItem, NowTrack, PlayMode, Position, RepeatMode, TrackInfo, WsCmd, WsState } from "../lib/types";
 import { YtPlayer, type PlayerState } from "./ytPlayer";
 
@@ -17,6 +18,10 @@ const OFFSETS_KEY = "wallsong.lyricOffsets";
 const MAX_OFFSET_MS = 10_000;
 /** After Wallsong starts a song, the other app may still report "playing" for a moment. */
 const CLAIM_GRACE_MS = 1200;
+/** After seeking another app, its position reports are ignored this long (they may still be the old spot). */
+const FOLLOW_SEEK_HOLD_MS = 800;
+/** Routine state broadcasts while the screen is covered: at most one per this many ms. */
+const COVERED_BROADCAST_MS = 1000;
 
 function loadOffsets(): Record<string, number> {
   try {
@@ -70,6 +75,8 @@ export class Controller {
   private offsets = loadOffsets();
   private followTrack: TrackInfo | null = null;
   private followPosition: Position | null = null;
+  /** After a seek in another app: its reports are ignored until then (they may still be the old position). */
+  private seekHoldUntil = 0;
   /** When Wallsong last took over playback. */
   private claimedAt = 0;
   /** Bumped on every new song, so slow answers for an old song are dropped. */
@@ -78,6 +85,7 @@ export class Controller {
   private syncSeq = 0;
   private lastBroadcastPlaying = false;
   private lastBroadcastKey = "";
+  private lastBroadcastAt = 0;
   private prefetchCache = new Map<string, { videos?: MusicItem[]; artworkDataUrl?: string; lyrics?: Lyrics }>();
   private prefetchingVideoId: string | null = null;
   private listeners = new Set<() => void>();
@@ -143,6 +151,10 @@ export class Controller {
     if (this.mode === "idle" && !playing && this.sleepAt === null && !this.lastBroadcastPlaying) {
       return;
     }
+    // While a window covers the screen only the always-on-top mini player may be looking, and it
+    // moves its progress on its own between states: once a second is plenty. Changes still go out
+    // at once (changed() forces a broadcast).
+    if (frameScheduler.isPaused() && Date.now() - this.lastBroadcastAt < COVERED_BROADCAST_MS) return;
 
     this.broadcast();
   }
@@ -221,13 +233,50 @@ export class Controller {
       this.followPosition?.playing &&
       Date.now() - this.claimedAt > CLAIM_GRACE_MS
     ) {
+      this.player.stop();
       this.mode = "follow";
       this.bumpSync();
     }
     if (this.mode !== "wallsong") this.showFollowTrack();
   }
 
+  /**
+   * Seek in the app being followed. The lyrics and the progress bars jump to the new spot
+   * at once; the app's own reports are ignored for a moment (they can still carry the old
+   * position), then followed again.
+   */
+  private seekFollowed(ms: number): void {
+    const p = this.followPosition;
+    if (!p?.canSeek) {
+      this.flash("This player doesn't allow seeking from Wallsong");
+      return;
+    }
+    const durationMs = this.track?.durationMs ?? 0;
+    const target = Math.max(0, durationMs > 0 ? Math.min(durationMs - 250, ms) : ms);
+    this.followPosition = { ...p, positionMs: target, sampledAtMs: Date.now() };
+    this.seekHoldUntil = Date.now() + FOLLOW_SEEK_HOLD_MS;
+    this.changed(true);
+    call<boolean>("seek_to", { seconds: target / 1000 })
+      .then((done) => {
+        if (done) return;
+        this.seekHoldUntil = 0;
+        this.flash("This player doesn't allow seeking from Wallsong");
+      })
+      .catch((e) => {
+        this.seekHoldUntil = 0;
+        this.flash(`Couldn't seek: ${e}`);
+      });
+  }
+
   onNativePosition(p: Position): void {
+    if (Date.now() < this.seekHoldUntil && this.followPosition) {
+      // Keep the position we jumped to; take only whether it's playing and seekable.
+      const held = this.followPosition;
+      const at = this.positionMs();
+      this.followPosition = { ...held, positionMs: at, sampledAtMs: Date.now(), playing: p.playing, canSeek: p.canSeek };
+      if (held.playing !== p.playing || held.canSeek !== p.canSeek) this.changed(held.playing !== p.playing);
+      return;
+    }
     const prev = this.followPosition;
     const wasPlaying = prev?.playing ?? false;
     let jumped = false;
@@ -241,7 +290,10 @@ export class Controller {
     const startedElsewhere = p.playing && !wasPlaying && Date.now() - this.claimedAt > CLAIM_GRACE_MS;
     if (this.wallsongOnly) return;
     if (this.mode === "wallsong" && startedElsewhere) {
-      this.player.pause();
+      // Stop rather than pause: a paused YouTube player keeps its video loaded and may keep
+      // buffering it, while the other app (often YouTube Music in a browser) needs the bandwidth.
+      // Nothing resumes it from here: the controls now drive the other app.
+      this.player.stop();
       this.mode = "follow";
       this.bumpSync();
       this.showFollowTrack();
@@ -328,11 +380,18 @@ export class Controller {
         if (this.mode === "wallsong") {
           this.player.seekMs(cmd.ms);
           this.changed(true);
+        } else if (this.mode === "follow") {
+          this.seekFollowed(cmd.ms);
         }
         break;
       case "volume":
+        // Another app's volume is changed in Windows' mixer by the controls (get/set_player_volume).
+        if (this.mode === "follow") break;
         this.player.setVolume(cmd.value);
         this.changed();
+        break;
+      case "notice":
+        this.flash(cmd.text);
         break;
       case "nudge":
         this.nudge(cmd.deltaMs);
@@ -653,17 +712,20 @@ export class Controller {
       sleepAt: this.sleepAt,
       startedAt: this.startedAt,
       notice: this.notice,
+      canSeek: this.mode === "wallsong" ? (this.track?.durationMs ?? 0) > 0 : this.mode === "follow" && !!this.followPosition?.canSeek,
+      source: this.mode === "follow" ? (this.followTrack?.source ?? null) : null,
     };
   }
 
   private broadcast(force = false): void {
     const s = this.state();
-    const stableKey = `${s.mode}|${s.playing}|${s.track?.key ?? ""}|${s.track?.artwork ?? ""}|${s.track?.durationMs ?? 0}|${s.offsetMs}|${s.volume}|${s.visual}|${s.videoId}|${s.videoIndex}|${s.repeat}|${s.sleepAt}|${s.startedAt}|${s.notice}|${s.queue.length}|${s.history.length}|${s.videos.length}|${Math.round(s.positionMs / 250)}`;
+    const stableKey = `${s.mode}|${s.playing}|${s.track?.key ?? ""}|${s.track?.artwork ?? ""}|${s.track?.durationMs ?? 0}|${s.offsetMs}|${s.volume}|${s.visual}|${s.videoId}|${s.videoIndex}|${s.repeat}|${s.sleepAt}|${s.startedAt}|${s.notice}|${s.queue.length}|${s.history.length}|${s.videos.length}|${s.canSeek}|${s.source}|${Math.round(s.positionMs / 250)}`;
     if (!force && !s.playing && !this.lastBroadcastPlaying && stableKey === this.lastBroadcastKey) {
       return;
     }
     this.lastBroadcastPlaying = s.playing;
     this.lastBroadcastKey = stableKey;
+    this.lastBroadcastAt = Date.now();
     send<WsState>("ws-state", s);
   }
 }

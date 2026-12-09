@@ -3,7 +3,8 @@ import { saveSettings, type Settings } from "../../lib/settings";
 import type { SessionInfo, WsState } from "../../lib/types";
 import { Icon } from "../icons";
 import type { Open } from "../Overlay";
-import { isLiked, sourceLabel, toggleLike } from "../popovers";
+import { useLike, useVolume } from "../playerControls";
+import { sourceLabel } from "../popovers";
 import { command } from "../shared";
 
 /** The popovers the Controls tile opens. They open upward from the tile and close with the scrim. */
@@ -31,8 +32,8 @@ export const ControlsTile = memo(function ControlsTile({
 }) {
   const track = ws?.track ?? null;
   const own = ws?.mode === "wallsong";
-  const item = ws?.item ?? null;
-  const liked = isLiked(settings, item);
+  const like = useLike(settings, ws);
+  const volume = useVolume(ws);
   const offset = ws?.offsetMs ?? 0;
   const sleeping = ws?.sleepAt != null;
 
@@ -72,9 +73,11 @@ export const ControlsTile = memo(function ControlsTile({
         </button>
       </div>
       <div className="dk-ctl-row">
-        <button className={liked ? "on" : ""} onClick={act(() => toggleLike(settings, item))} disabled={!item?.videoId} title={liked ? "Remove from liked" : "Like"}>
-          <Icon name={liked ? "heartFill" : "heart"} size={14} />
-        </button>
+        {like.show && (
+          <button className={like.liked ? "on" : ""} onClick={act(like.toggle)} disabled={like.disabled} title={like.title}>
+            <Icon name={like.liked ? "heartFill" : "heart"} size={14} />
+          </button>
+        )}
         <button className={`pop-trigger${is("more")}`} onClick={pop("more")} disabled={!track} title="More">
           <Icon name="more" size={15} />
         </button>
@@ -91,8 +94,8 @@ export const ControlsTile = memo(function ControlsTile({
         <button className={`pop-trigger${sleeping ? " on" : ""}${is("sleep")}`} onClick={pop("sleep")} title="Sleep timer">
           <Icon name="moon" size={14} />
         </button>
-        <button className={`pop-trigger${is("volume")}`} onClick={pop("volume")} disabled={!own} title={own ? "Volume" : "Volume is in the app that's playing"}>
-          <Icon name={(ws?.volume ?? 80) === 0 ? "volumeOff" : "volume"} size={15} />
+        <button className={`pop-trigger${is("volume")}`} onClick={pop("volume")} onWheel={volume.onWheel} disabled={!volume.enabled} title={volume.title}>
+          <Icon name={volume.muted || volume.value === 0 ? "volumeOff" : "volume"} size={15} />
         </button>
       </div>
     </div>

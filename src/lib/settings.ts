@@ -21,6 +21,7 @@ export const LYRIC_STYLES = [
   { id: "slam", label: "Slam", hint: "A camera glides over a canvas of words" },
   { id: "mixed", label: "Mixed", hint: "Cascade, Tape, Orbit or Slam, picked line by line" },
   { id: "depth", label: "Depth", hint: "Fly through the words, one at a time" },
+  { id: "globe", label: "Globe", hint: "The song wrapped round a glass ball that turns word by word" },
 ] as const;
 
 export type LyricStyle = (typeof LYRIC_STYLES)[number]["id"];
@@ -84,6 +85,8 @@ export interface Settings {
     orbitLook: "flat" | "deep";
     /** Cascade, Tape, Orbit, Slam and Mixed: album accent for red and album secondary for gold. */
     albumColours: boolean;
+    /** The style used before Globe, for the tray's "Lyric style" item to go back to. */
+    previousStyle: LyricStyle;
   };
   clock: {
     visible: boolean;
@@ -168,7 +171,7 @@ export const DEFAULT_SETTINGS: Settings = {
   source: "auto",
   lyrics: {
     visible: true,
-    style: "stack",
+    style: "globe",
     font: "nunito",
     size: 1,
     colorMode: "auto",
@@ -178,6 +181,7 @@ export const DEFAULT_SETTINGS: Settings = {
     rollClockApplied: false,
     orbitLook: "flat",
     albumColours: false,
+    previousStyle: "stack",
   },
   clock: { visible: true, layout: "tall", font: "antonio", size: 1, hours: "12", showDate: true },
   glow: {
@@ -211,6 +215,15 @@ export const DEFAULT_SETTINGS: Settings = {
   card: { open: false, layout: "fullCover", x: null, y: null, tilt: true, onTop: false, lyrics: true },
   liked: [],
 };
+
+/**
+ * The tray's "Lyric style" item: Globe, or back from Globe to the style used before it
+ * (the classic line view, Stack, if there wasn't one).
+ */
+export function lyricStyleToggle(lyrics: Settings["lyrics"]): SettingsPatch {
+  if (lyrics.style !== "globe") return { lyrics: { style: "globe", previousStyle: lyrics.style } };
+  return { lyrics: { style: lyrics.previousStyle !== "globe" ? lyrics.previousStyle : "stack" } };
+}
 
 type Plain = Record<string, unknown>;
 

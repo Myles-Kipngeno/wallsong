@@ -1,7 +1,7 @@
-import type { TimedLine } from "../../lib/wordTiming";
+import type { TimedLine } from "../../lib/syllableTiming";
 
 /**
- * Word timing for the motion styles. Lines come from timeWords() (src/lib/wordTiming.ts),
+ * Word timing for the motion styles. Lines come from timeWords() (src/lib/syllableTiming.ts),
  * which uses per-word times when a line has them and otherwise spreads the line across
  * its words by syllable count. Everything here is in seconds.
  */

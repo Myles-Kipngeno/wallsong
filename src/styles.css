@@ -13,6 +13,12 @@
 
 * { box-sizing: border-box; }
 
+/* The screen is covered by a maximised or fullscreen window (lib/frame.ts): every CSS
+   animation holds still until it's seen again, like the frame loop. */
+.ws-covered *,
+.ws-covered *::before,
+.ws-covered *::after { animation-play-state: paused !important; }
+
 html, body, #root {
   margin: 0;
   width: 100%;
@@ -329,7 +335,8 @@ html, body, #root {
 /* ---------- Under the overlay's glass (see lib/glass.tsx) ---------- */
 
 .glass-patches { position: absolute; inset: 0; z-index: 50; pointer-events: none; }
-.glass-patches i { position: absolute; }
+/* Frost under the overlay's glass: pre-blurred art (lib/glass.tsx), or dark glass without art. */
+.glass-patches i { position: absolute; background-color: rgba(14, 14, 18, 0.55); background-repeat: no-repeat; }
 
 /* ---------- GPU glow ---------- */
 

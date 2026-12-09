@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef } from "react";
 import { subscribeFrame } from "../../lib/frame";
-import type { TimedLine } from "../../lib/wordTiming";
+import type { TimedLine } from "../../lib/syllableTiming";
 import { FRAME, rotate, type Camera, type DrawItem, type MotionOptions, type Scene, type Stage } from "./engine";
 import { ensureFonts, fontsVersion, onFontsChange } from "./fonts";
 import { baselineBelowCentre, metrics } from "./measure";

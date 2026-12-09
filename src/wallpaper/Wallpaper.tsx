@@ -3,16 +3,17 @@ import { connectDemo, connectNative, inTauri, type NativeHandlers } from "../lib
 import { call, on, send } from "../lib/bus";
 import { beat } from "../lib/beat";
 import { setFramePaused, subscribeFrame } from "../lib/frame";
-import { currentLineIndex, parseLrc } from "../lib/lrc";
+import { currentLineIndex, parseLrc, stripWordStamps } from "../lib/lrc";
 import { usePalette } from "../lib/palette";
 import { LYRIC_FONTS, fontById } from "../lib/fonts";
-import { useSettings, type DisplayRole, type Settings } from "../lib/settings";
-import { timeWords, type TimedLine } from "../lib/wordTiming";
-import type { LyricLineNow, Lyrics, NowTrack, Position, TrackInfo, WsCmd, WsState } from "../lib/types";
+import { LYRIC_STYLES, lyricStyleToggle, saveSettings, useSettings, type DisplayRole, type LyricStyle, type Settings } from "../lib/settings";
+import { timeWords, type TimedLine } from "../lib/syllableTiming";
+import type { LyricLine, LyricLineNow, Lyrics, NowTrack, Position, TrackInfo, WsCmd, WsState } from "../lib/types";
 import { Clock } from "../components/Clock";
 import { GlowCanvas } from "../components/GlowCanvas";
 import { Backdrop } from "../components/Backdrop";
 import { LyricsStage } from "../lyrics/LyricsStage";
+import { GlobeStage } from "../lyrics/globe/GlobeStage";
 import { DEBUG_CLEAN, LYRICS_DEBUG, LyricsDebug, type MotionOptions } from "../lyrics/transitions";
 import { setDesktopDebug } from "../lib/desktopDebug";
 import { contentHeight } from "../lib/shelfLayout";
@@ -26,16 +27,28 @@ const NO_LINES: TimedLine[] = [];
 
 type LyricsState =
   | { kind: "loading" }
-  | { kind: "synced"; lines: TimedLine[] }
+  /** `lines` for the line styles (clean text); `raw` keeps enhanced word stamps for the globe. */
+  | { kind: "synced"; lines: TimedLine[]; raw: LyricLine[] }
   | { kind: "plain" }
   | { kind: "instrumental" }
   | { kind: "none" };
 
 function lyricsState(l: Lyrics): LyricsState {
   if (l.instrumental) return { kind: "instrumental" };
-  if (l.synced) return { kind: "synced", lines: timeWords(parseLrc(l.synced)) };
+  if (l.synced) {
+    const raw = parseLrc(l.synced);
+    return { kind: "synced", lines: timeWords(stripWordStamps(raw)), raw };
+  }
   return l.plain ? { kind: "plain" } : { kind: "none" };
 }
+
+/** Browser demo (`npm run dev`): ?style=globe, ?style=rise (the classic line view) or any style's id. */
+const URL_STYLE: LyricStyle | null = (() => {
+  if (inTauri || typeof location === "undefined") return null;
+  const asked = new URLSearchParams(location.search).get("style");
+  if (asked === "rise") return "stack";
+  return LYRIC_STYLES.find((s) => s.id === asked)?.id ?? null;
+})();
 
 /** Bass level and kick flash for JS beat object and the glow. */
 function useBeatLoop() {
@@ -105,6 +118,7 @@ function Scene({
   const palette = usePalette(track?.artwork);
   const [c1, c2, c3] = palette;
   const ly = settings.lyrics;
+  const lyricStyle = URL_STYLE ?? ly.style;
   const font = fontById(LYRIC_FONTS, ly.font);
   const auto = ly.colorMode === "auto";
   const style = {
@@ -147,13 +161,19 @@ function Scene({
         <div ref={videoHost} className="video-host" />
         <div className="video-shade" />
       </div>
+      {/* Drawn before the clock, so the clock sits over the globe's top edge. */}
+      {withWords && ly.visible && !LYRICS_DEBUG && lyricStyle === "globe" && (
+        <GlobeStage lines={lyrics.kind === "synced" ? lyrics.raw : null} track={track} timeMs={timeMs} playing={playing} size={ly.size} />
+      )}
       {withWords && settings.clock.visible && !clean && <Clock settings={settings.clock} />}
       {withWords && ly.visible && LYRICS_DEBUG && (
         <LyricsDebug songLines={lyrics.kind === "synced" ? lyrics.lines : NO_LINES} songTimeMs={timeMs} style={ly.style} options={motion} />
       )}
       {withWords && ly.visible && !LYRICS_DEBUG && (
         <>
-          {lyrics.kind === "synced" && <LyricsStage lines={lyrics.lines} style={ly.style} timeMs={timeMs} playing={playing} syncSeq={syncSeq} motion={motion} />}
+          {lyrics.kind === "synced" && lyricStyle !== "globe" && (
+            <LyricsStage lines={lyrics.lines} style={lyricStyle} timeMs={timeMs} playing={playing} syncSeq={syncSeq} motion={motion} />
+          )}
           {lyrics.kind === "instrumental" && <p className="lyrics-note">♪</p>}
           {track && lyrics.kind === "none" && <p className="lyrics-note small">No lyrics for this song</p>}
           {track && lyrics.kind === "plain" && <p className="lyrics-note small">Only unsynced lyrics found</p>}
@@ -161,7 +181,7 @@ function Scene({
       )}
       {settings.glow.visible && !clean && <GlowCanvas settings={settings.glow} palette={palette} playing={playing} />}
       {audioError && <p className="status">Glow can't hear the music: {audioError}</p>}
-      {glass && !clean && <GlassPatches />}
+      {glass && !clean && <GlassPatches artwork={track?.artwork ?? null} />}
     </main>
   );
 }
@@ -262,6 +282,21 @@ export function Wallpaper() {
   useEffect(() => {
     controller.current?.setWallsongOnly(settings.source === "wallsong");
   }, [settings.source]);
+
+  // The tray's "Lyric style" item (sent to this window only, so it switches once, not per screen).
+  const lyricsNow = useRef(settings.lyrics);
+  useEffect(() => {
+    lyricsNow.current = settings.lyrics;
+  }, [settings.lyrics]);
+  useEffect(() => {
+    let off: (() => void) | undefined;
+    let disposed = false;
+    on("lyric-style-toggle", () => void saveSettings(lyricStyleToggle(lyricsNow.current))).then((u) => (disposed ? u() : (off = u)));
+    return () => {
+      disposed = true;
+      off?.();
+    };
+  }, []);
 
   const timeMs = useCallback(() => {
     const c = controller.current;

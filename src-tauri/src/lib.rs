@@ -44,6 +44,12 @@ pub mod icon_layout;
 pub mod desktop_shelf;
 #[cfg(windows)]
 mod shelf;
+/// Optional Spotify connection: like and seek for songs playing in Spotify.
+#[cfg(windows)]
+mod spotify;
+/// The playing app's volume in Windows' mixer.
+#[cfg(windows)]
+mod volume;
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -117,6 +123,24 @@ fn icons_menu_label(value: &str) -> &'static str {
         "dock" => "Desktop icons: hidden",
         _ => "Desktop icons: shelf",
     }
+}
+
+/// The tray's "Lyric style: ..." item, relabelled when the style changes.
+struct LyricStyleMenuItem(MenuItem<Wry>);
+
+/// The tray's "Connect Spotify..." / "Disconnect Spotify" item (relabelled by spotify.rs).
+pub(crate) struct SpotifyMenuItem(pub(crate) MenuItem<Wry>);
+
+/// Settings > Lyrics > Style; Globe unless one was picked (as in src/lib/settings.ts).
+fn lyric_style_value(settings: &Value) -> &str {
+    settings["lyrics"]["style"].as_str().unwrap_or("globe")
+}
+
+/// The current style by name: "Lyric style: Globe", "Lyric style: Stack"...
+fn lyric_style_menu_label(style: &str) -> String {
+    let mut name = style.chars();
+    let name = name.next().map(|c| c.to_uppercase().chain(name).collect::<String>()).unwrap_or_default();
+    format!("Lyric style: {name}")
 }
 
 /// A music service from the source menu: its app if it's installed, else its website.
@@ -563,6 +587,13 @@ fn apply_settings(app: &AppHandle, old: Option<&Value>, value: &Value) {
     if overlay_changed {
         let _ = layout_overlay(app, value);
     }
+
+    let lyric_style_changed = old.map_or(true, |o| lyric_style_value(o) != lyric_style_value(value));
+    if lyric_style_changed {
+        if let Some(item) = app.try_state::<LyricStyleMenuItem>() {
+            let _ = item.0.set_text(lyric_style_menu_label(lyric_style_value(value)));
+        }
+    }
 }
 
 /// Saves a partial settings change, tells every window, and applies the native parts.
@@ -645,6 +676,10 @@ fn start_keep_awake() {
     });
 }
 
+/// Debug test command {"visibility": "auto" | "shown" | "covered"}: 0 follows the screen,
+/// 1 acts as if the wallpaper were in view, 2 as if covered (for measuring both on a busy PC).
+static VISIBILITY_OVERRIDE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
 /// Watches whether the wallpaper is covered by a fullscreen app or window, and pauses animations and beats.
 #[cfg(windows)]
 fn start_visibility_watch(app: AppHandle) {
@@ -658,7 +693,11 @@ fn start_visibility_watch(app: AppHandle) {
                 cached_rect = monitors(&app).0.or_else(|| monitors(&app).1.into_iter().next()).map(|m| rect_of(&m));
             }
             ticks = ticks.wrapping_add(1);
-            let covered = cached_rect.map(|r| desktop::is_monitor_covered(r)).unwrap_or(false);
+            let covered = match VISIBILITY_OVERRIDE.load(Ordering::Relaxed) {
+                1 => false,
+                2 => true,
+                _ => cached_rect.map(|r| desktop::is_monitor_covered(r)).unwrap_or(false),
+            };
 
             if last_covered != Some(covered) {
                 last_covered = Some(covered);
@@ -843,6 +882,7 @@ fn start_desktop_watchdog(app: AppHandle) {
 /// {"settings": {...}} changes settings like the Settings page, {"ws": {...}} sends a
 /// player command like the controls, {"searchPlay": "query"} plays the songs found,
 /// {"wallpaper": "restore" | "takeover"} switches the black Windows wallpaper off or on,
+/// {"visibility": "shown" | "covered" | "auto"} overrides the covered-screen check,
 /// {"quit": true} quits like the tray menu.
 #[cfg(all(windows, debug_assertions))]
 fn run_test_commands(app: &AppHandle) {
@@ -863,6 +903,14 @@ fn run_test_commands(app: &AppHandle) {
         }
         if let Some(ws) = cmd.get("ws") {
             let _ = app.emit("ws-cmd", ws.clone());
+        }
+        if let Some(v) = cmd.get("visibility").and_then(Value::as_str) {
+            let code = match v {
+                "shown" => 1,
+                "covered" => 2,
+                _ => 0,
+            };
+            VISIBILITY_OVERRIDE.store(code, Ordering::Relaxed);
         }
         // {"wallpaper": "restore"} gives the Windows wallpaper back for the rest of the run (so a
         // flash test can see it), {"wallpaper": "takeover"} makes it black again.
@@ -933,9 +981,20 @@ fn build_tray(app: &tauri::App, initial: &Value) -> tauri::Result<()> {
     let icons = MenuItem::with_id(app, "icons", icons_menu_label(icons_value(initial)), true, None::<&str>)?;
     let restore_icons = MenuItem::with_id(app, "restoreIcons", "Restore my icon layout", true, None::<&str>)?;
     let devtools = MenuItem::with_id(app, "devtools", "Open devtools", true, None::<&str>)?;
+    let lyric_style = MenuItem::with_id(app, "lyricStyle", lyric_style_menu_label(lyric_style_value(initial)), true, None::<&str>)?;
+    #[cfg(windows)]
+    let spotify_label = spotify::menu_label();
+    #[cfg(not(windows))]
+    let spotify_label = "Connect Spotify...";
+    let spotify_item = MenuItem::with_id(app, "spotify", spotify_label, cfg!(windows), None::<&str>)?;
     let quit_item = MenuItem::with_id(app, "quit", "Quit Wallsong", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&search, &settings, &updates, &toggle, &icons, &restore_icons, &devtools, &quit_item])?;
+    let menu = Menu::with_items(
+        app,
+        &[&search, &settings, &updates, &toggle, &icons, &restore_icons, &devtools, &lyric_style, &spotify_item, &quit_item],
+    )?;
     app.manage(IconsMenuItem(icons));
+    app.manage(LyricStyleMenuItem(lyric_style));
+    app.manage(SpotifyMenuItem(spotify_item));
     let mut tray = TrayIconBuilder::with_id("wallsong")
         .tooltip("Wallsong")
         .menu(&menu)
@@ -989,6 +1048,19 @@ fn build_tray(app: &tauri::App, initial: &Value) -> tauri::Result<()> {
                         let _ = overlay.show();
                         settle_overlay(&overlay);
                     }
+                }
+            }
+            "lyricStyle" => {
+                // Globe <-> the style before it. The main screen's wallpaper works out which and
+                // saves it (src/wallpaper/Wallpaper.tsx); the label follows the saved setting.
+                let _ = app.emit_to("wallpaper", "lyric-style-toggle", ());
+            }
+            "spotify" => {
+                #[cfg(windows)]
+                if spotify::connected() {
+                    spotify::disconnect(app);
+                } else {
+                    spotify::connect(app);
                 }
             }
             "quit" => quit(app),
@@ -1046,6 +1118,101 @@ fn media_sessions() -> Value {
     #[cfg(not(windows))]
     {
         json!([])
+    }
+}
+
+/// Moves the playing app to `seconds`: through Windows' media controls, or Spotify's own API when
+/// the song is in Spotify and it's connected. Ok(false) when the app doesn't allow it.
+#[tauri::command]
+async fn seek_to(seconds: f64) -> Result<bool, String> {
+    #[cfg(windows)]
+    {
+        let smtc = tauri::async_runtime::spawn_blocking(move || media::seek_smtc(seconds)).await.map_err(|e| e.to_string())?;
+        if let Ok(true) = smtc {
+            return Ok(true);
+        }
+        if media::is_spotify(&media::current_source()) && spotify::connected() {
+            spotify::seek((seconds.max(0.0) * 1000.0) as u64).await?;
+            media::wake();
+            return Ok(true);
+        }
+        smtc
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = seconds;
+        Ok(false)
+    }
+}
+
+/// The playing app's volume (0..1) in Windows' mixer, or the system volume when it has none.
+#[tauri::command]
+async fn get_player_volume() -> Result<Value, String> {
+    #[cfg(windows)]
+    return volume::get().await.map(|v| json!(v));
+    #[cfg(not(windows))]
+    Err("only on Windows".into())
+}
+
+#[tauri::command]
+async fn set_player_volume(value: f32) -> Result<Value, String> {
+    #[cfg(windows)]
+    return volume::set(value).await.map(|v| json!(v));
+    #[cfg(not(windows))]
+    {
+        let _ = value;
+        Err("only on Windows".into())
+    }
+}
+
+#[tauri::command]
+async fn set_player_mute(muted: bool) -> Result<Value, String> {
+    #[cfg(windows)]
+    return volume::set_muted(muted).await.map(|v| json!(v));
+    #[cfg(not(windows))]
+    {
+        let _ = muted;
+        Err("only on Windows".into())
+    }
+}
+
+/// {connected, hasClientId, signingIn}
+#[tauri::command]
+fn spotify_status() -> Value {
+    #[cfg(windows)]
+    return spotify::status();
+    #[cfg(not(windows))]
+    json!({ "connected": false, "hasClientId": false, "signingIn": false })
+}
+
+#[tauri::command]
+fn spotify_connect(app: AppHandle) {
+    #[cfg(windows)]
+    spotify::connect(&app);
+    #[cfg(not(windows))]
+    let _ = app;
+}
+
+/// {uri, liked} for the song Spotify is playing if it's the one Windows shows, else uri null.
+#[tauri::command]
+async fn spotify_liked(title: String, artist: String) -> Result<Value, String> {
+    #[cfg(windows)]
+    return spotify::liked_now(&title, &artist).await;
+    #[cfg(not(windows))]
+    {
+        let _ = (title, artist);
+        Err("only on Windows".into())
+    }
+}
+
+#[tauri::command]
+async fn spotify_set_liked(uri: String, liked: bool) -> Result<(), String> {
+    #[cfg(windows)]
+    return spotify::set_liked(&uri, liked).await;
+    #[cfg(not(windows))]
+    {
+        let _ = (uri, liked);
+        Err("only on Windows".into())
     }
 }
 
@@ -1489,6 +1656,14 @@ pub fn run() {
             media_control,
             media_sessions,
             media_snapshot,
+            seek_to,
+            get_player_volume,
+            set_player_volume,
+            set_player_mute,
+            spotify_status,
+            spotify_connect,
+            spotify_liked,
+            spotify_set_liked,
             yt_search,
             yt_suggest,
             yt_up_next,
@@ -1536,6 +1711,9 @@ pub fn run() {
         .setup(|app| {
             let handle = app.handle().clone();
             let _ = APP.set(handle.clone());
+            // Before the tray is built, so its Spotify item shows the saved sign-in.
+            #[cfg(windows)]
+            spotify::init(&handle);
             #[cfg(windows)]
             desktop_shelf::remember_main_thread();
             updater::init(&handle);

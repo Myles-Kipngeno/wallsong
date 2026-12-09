@@ -1,7 +1,7 @@
-import { useState } from "react";
 import { saveSettings, type Settings } from "../lib/settings";
 import type { MusicItem, NowTrack, SessionInfo, WsState } from "../lib/types";
 import { Icon } from "./icons";
+import { useVolume } from "./playerControls";
 import { command } from "./shared";
 
 /**
@@ -19,19 +19,7 @@ export function sourceLabel(settings: Settings, sessions: SessionInfo[]): string
   return sessions.find((s) => s.id === settings.source)?.name ?? settings.source;
 }
 
-/** The song playing is in your liked songs. */
-export function isLiked(settings: Settings, item: MusicItem | null): boolean {
-  return !!item?.videoId && settings.liked.some((l) => l.videoId === item.videoId);
-}
-
-/** Adds the song to your liked songs, or takes it out. Only Wallsong's own songs can be liked. */
-export function toggleLike(settings: Settings, item: MusicItem | null): void {
-  if (!item?.videoId) return;
-  const next = isLiked(settings, item)
-    ? settings.liked.filter((l) => l.videoId !== item.videoId)
-    : [{ videoId: item.videoId, title: item.title, artists: item.artists, thumbnail: item.thumbnail }, ...settings.liked].slice(0, 200);
-  void saveSettings({ liked: next });
-}
+export { isLiked, toggleLike } from "./playerControls";
 
 /** "More": go to the artist or the album, copy the link, search for the song. */
 export function MorePopover({
@@ -170,26 +158,27 @@ export function TimingPopover({ ws }: { ws: WsState | null }) {
 }
 
 /** Wallsong's own player volume. `vertical` is the player card's upright slider. */
+/**
+ * Volume: Wallsong's own player, or the playing app's own volume in Windows' mixer (only the
+ * player changes). The wheel moves it 5% a notch; the speaker mutes.
+ */
 export function VolumePopover({ ws, vertical = false }: { ws: WsState | null; vertical?: boolean }) {
-  // While dragging, show the slider's own value rather than waiting for the player to report it.
-  const [dragging, setDragging] = useState<number | null>(null);
-  const value = dragging ?? ws?.volume ?? 80;
+  const volume = useVolume(ws);
   return (
-    <div className={`popover pop-volume${vertical ? " vertical" : ""}`} data-hit>
+    <div className={`popover pop-volume${vertical ? " vertical" : ""}`} data-hit onWheel={volume.onWheel} title={volume.title}>
+      <button className="pop-mute" onClick={volume.toggleMute} disabled={!volume.enabled} title={volume.muted ? "Unmute" : "Mute"}>
+        <Icon name={volume.muted || volume.value === 0 ? "volumeOff" : "volume"} size={14} />
+      </button>
       <input
         type="range"
         min={0}
         max={100}
-        value={value}
-        onChange={(e) => {
-          const next = Number(e.target.value);
-          setDragging(next);
-          command({ type: "volume", value: next });
-        }}
-        onPointerUp={() => setDragging(null)}
-        aria-label="Volume"
+        value={volume.muted ? 0 : volume.value}
+        disabled={!volume.enabled}
+        onChange={(e) => volume.set(Number(e.target.value))}
+        aria-label={volume.title || "Volume"}
       />
-      <span>{value}</span>
+      <span>{volume.muted ? 0 : volume.value}</span>
     </div>
   );
 }

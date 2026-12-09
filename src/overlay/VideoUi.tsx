@@ -4,9 +4,9 @@ import { saveSettings, type Settings } from "../lib/settings";
 import type { AlbumPage, MusicItem, SearchResults, SessionInfo, WsState } from "../lib/types";
 import { Icon } from "./icons";
 import type { Open } from "./Overlay";
-import { isLiked, toggleLike } from "./popovers";
+import { useLike, useSeekBar, useVolume } from "./playerControls";
 import { activeService, SERVICES, ServiceIcon, serviceById, type ServiceId } from "./services";
-import { api, Art, byline, command, formatTime, getWsState, livePosition } from "./shared";
+import { api, Art, byline, command, formatTime } from "./shared";
 import "./videoUi.css";
 
 /**
@@ -17,6 +17,9 @@ import "./videoUi.css";
  */
 
 type ListKind = "next" | "history" | "liked";
+
+/** How often the progress line is redrawn while the song plays. */
+const PROGRESS_FPS = 8;
 const LIST_LABEL: Record<ListKind, string> = { next: "Continue Playing", history: "Recently played", liked: "Liked" };
 const MENU_LABEL: Record<ListKind, string> = { next: "Up next", history: "Recently played", liked: "Liked" };
 
@@ -198,35 +201,32 @@ export const VideoBar = memo(function VideoBar(p: VideoBarProps) {
   const { ws, settings, sessions, collapsed } = p;
   const track = ws?.track ?? null;
   const own = ws?.mode === "wallsong";
-  const item = ws?.item ?? null;
-  const liked = isLiked(settings, item);
   const durationMs = track?.durationMs ?? 0;
   const service = activeService(settings, ws, sessions);
   const videos = (ws?.videos ?? []).slice(0, 7);
+  const like = useLike(settings, ws);
+  const volume = useVolume(ws);
 
   const fill = useRef<HTMLDivElement>(null);
   const [hover, setHover] = useState<{ x: number; text: string } | null>(null);
-  const dragging = useRef(false);
+  const drawFill = () => {
+    if (fill.current) fill.current.style.transform = `scaleX(${seekBar.fraction().toFixed(4)})`;
+  };
+  const seekBar = useSeekBar(
+    ws,
+    (x, f) => setHover(x === null ? null : { x, text: `${formatTime(f * durationMs)} / ${formatTime(durationMs)}` }),
+    () => drawFill(),
+  );
+  const barFraction = seekBar.fraction;
+  // The line moves under a pixel a second for most songs: a few updates a second look the
+  // same as 30 and spare the compositor; a drag redraws at once (above).
   useEffect(
     () =>
       subscribeFrame(() => {
-        const s = getWsState();
-        const dur = s?.track?.durationMs ?? 0;
-        if (fill.current) fill.current.style.transform = `scaleX(${dur > 0 ? Math.min(1, livePosition(s) / dur).toFixed(4) : 0})`;
-      }, 30),
-    [],
+        if (fill.current) fill.current.style.transform = `scaleX(${barFraction().toFixed(4)})`;
+      }, PROGRESS_FPS),
+    [barFraction],
   );
-
-  const seekAt = (e: React.PointerEvent<HTMLDivElement>, go: boolean) => {
-    const box = e.currentTarget.getBoundingClientRect();
-    const f = Math.max(0, Math.min(1, (e.clientX - box.left) / box.width));
-    setHover({ x: e.clientX - box.left, text: `${formatTime(f * durationMs)} / ${formatTime(durationMs)}` });
-    if (go && own && durationMs > 0) command({ type: "seek", ms: f * durationMs });
-  };
-
-  const [volume, setVolume] = useState(ws?.volume ?? 80);
-  useEffect(() => setVolume(ws?.volume ?? 80), [ws?.volume]);
-  const lastVolume = useRef(80);
 
   return (
     <div className={`vu-dock${collapsed ? " collapsed" : ""}`}>
@@ -304,9 +304,11 @@ export const VideoBar = memo(function VideoBar(p: VideoBarProps) {
           <span className="vu-now-sub">{track ? track.artists.join(", ") : "Play something in Music"}</span>
         </span>
 
-        <button className={`vu-ib${liked ? " on" : ""}`} onClick={() => toggleLike(settings, item)} disabled={!item?.videoId} title={liked ? "Remove from liked" : "Like"}>
-          <Icon name={liked ? "heartFill" : "heart"} />
-        </button>
+        {like.show && (
+          <button className={`vu-ib${like.liked ? " on" : ""}`} onClick={like.toggle} disabled={like.disabled} title={like.title}>
+            <Icon name={like.liked ? "heartFill" : "heart"} />
+          </button>
+        )}
         <button className="vu-ib pop-trigger" onClick={(e) => p.onPopover("more", e.currentTarget)} disabled={!track} title="More">
           <Icon name="more" />
         </button>
@@ -327,47 +329,28 @@ export const VideoBar = memo(function VideoBar(p: VideoBarProps) {
         <button className={`vu-ib pop-trigger${ws?.sleepAt != null ? " on" : ""}`} onClick={(e) => p.onPopover("sleep", e.currentTarget)} title="Sleep timer">
           <Icon name="moon" />
         </button>
-        <span className={`vu-volume${own ? "" : " off"}`} title={own ? `Volume ${volume}%` : "Volume is in the app that's playing"}>
+        <span className={`vu-volume${volume.enabled ? "" : " off"}`} title={volume.title} onWheel={volume.onWheel}>
           <input
             type="range"
             min={0}
             max={100}
-            value={volume}
-            disabled={!own}
-            style={{ "--v": `${volume}%` } as CSSProperties}
-            onChange={(e) => {
-              const v = Number(e.target.value);
-              setVolume(v);
-              command({ type: "volume", value: v });
-            }}
-            aria-label="Volume"
+            value={volume.muted ? 0 : volume.value}
+            disabled={!volume.enabled}
+            style={{ "--v": `${volume.muted ? 0 : volume.value}%` } as CSSProperties}
+            onChange={(e) => volume.set(Number(e.target.value))}
+            aria-label={volume.title}
           />
-          <button
-            className="vu-ib"
-            disabled={!own}
-            onClick={() => {
-              const v = volume > 0 ? 0 : lastVolume.current || 80;
-              if (volume > 0) lastVolume.current = volume;
-              setVolume(v);
-              command({ type: "volume", value: v });
-            }}
-            title={volume > 0 ? "Mute" : "Unmute"}
-          >
-            <Icon name={volume === 0 ? "volumeOff" : "speaker"} />
+          <button className="vu-ib" disabled={!volume.enabled} onClick={volume.toggleMute} title={volume.muted || volume.value === 0 ? "Unmute" : "Mute"}>
+            <Icon name={volume.muted || volume.value === 0 ? "volumeOff" : "speaker"} />
           </button>
         </span>
 
         <div
-          className={`vu-progress${own ? " seekable" : ""}`}
-          onPointerMove={(e) => seekAt(e, dragging.current)}
-          onPointerLeave={() => !dragging.current && setHover(null)}
-          onPointerDown={(e) => {
-            if (!own) return;
-            dragging.current = true;
-            e.currentTarget.setPointerCapture(e.pointerId);
-            seekAt(e, true);
-          }}
-          onPointerUp={() => (dragging.current = false)}
+          className={`vu-progress${seekBar.className}`}
+          title={seekBar.seekable ? undefined : seekBar.title}
+          {...seekBar.bind}
+          onPointerLeave={(e) => !e.currentTarget.hasPointerCapture(e.pointerId) && setHover(null)}
+          onLostPointerCapture={() => setHover(null)}
         >
           <i className="vu-progress-track" />
           <i ref={fill} className="vu-progress-fill" />

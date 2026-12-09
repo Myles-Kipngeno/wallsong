@@ -252,6 +252,13 @@ html[data-view="overlay"] #root {
 .pop-timing { right: 16%; width: 280px; }
 .pop-volume { right: 0; min-width: 0; display: flex; align-items: center; gap: 1vh; padding: 1.2vh 1.4vh; }
 .pop-volume input { width: 140px; accent-color: #fff; }
+.pop-volume span { min-width: 2.2em; text-align: right; font-variant-numeric: tabular-nums; }
+.pop-mute { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; color: inherit; opacity: 0.85; }
+.pop-mute:hover:not(:disabled) { opacity: 1; background: rgba(255, 255, 255, 0.1); }
+
+/* Seek bars (player bar, Dock, floating player): drag to seek; read-only bars say why on hover. */
+.seekable { touch-action: none; }
+.readonly { cursor: default; }
 .pop-more { right: 28%; }
 
 .pop-title { margin: 0.6vh 0.8vh 0.4vh; font-size: 0.82em; font-weight: 600; letter-spacing: 0.04em; color: var(--muted); }
@@ -622,6 +629,8 @@ p.empty { margin: 0; padding: 4vh 2vh; text-align: center; color: var(--muted); 
 .tp b { display: block; font-weight: 400; }
 /* Depth's live tile: a window-sized frame scaled into the tile (see DepthPreview). */
 .tp-depth-frame { position: absolute; left: 0; top: 0; width: 100vw; height: 100vh; transform-origin: 0 0; pointer-events: none; }
+/* Globe's live tile: a fixed 400x250 frame scaled into the tile (see GlobePreview). */
+.tp-globe-frame { position: absolute; left: 0; top: 0; transform-origin: 0 0; pointer-events: none; line-height: normal; }
 .tp-stack b { font-family: Nunito, sans-serif; font-weight: 800; font-size: 0.95em; }
 .tp-drop b { font-family: "Barlow Condensed", sans-serif; font-weight: 800; font-size: 1.05em; text-transform: lowercase; }
 .tp-scrawl b { font-family: "Permanent Marker", cursive; transform: rotate(-6deg); color: #fff; text-shadow: 2px 2px 0 #c2185b; }

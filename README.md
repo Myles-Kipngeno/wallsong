@@ -23,13 +23,34 @@ This is **v0.5.2: performance and efficiency update.** A massive overhaul across
 | Battery tile efficiency | Simplified charging state to a clean lightning bolt icon with green tint at 100% full, eliminating continuous pulse ring animations |
 | Three new lyric styles | Modelled on reference lyric-wallpaper clips. **Tape**: each phrase builds a centred stack of mixed sizes (one huge hero word, medium words, small connectors) in vermilion, gold and cream; hero words sometimes sit on a tilted strip of tape, small words in a pill; the stack blurs out as the next one starts. **Cascade**: words pop in at the bottom of a staggered, slightly tilted column and push older ones up as they shrink and fade, with highlight boxes and emoji; repeated lines (the chorus) become tilted ALL-CAPS poster blocks with coral echo trails. **Slam**: one giant word fills the screen, each in its own colour with a matching glow behind it, entering with a punch, grow, streak or 3D letter tumble; some words get a highlight box or a swoosh underline. **Orbit**: 3D rotating globe & orb transitions modelled on spherical kinetic typography — phrases roll bottom-to-top across a curved spherical lens (`∩`/`∪` arches with subtle perimeter rim streaks), snap into counter-clockwise `-14° -> -86°` word Z-tumbles, and launch fast Y-axis spinning 3D shaded orb transitions with horizontal meridian blur ribbons, left Fresnel highlights, right shadow terminators, and trailing white rim arcs. All styles dim during instrumental breaks and honour reduced-motion settings |
 
+## Controls for songs playing in another app
+
+When Wallsong follows another app (YouTube Music in Brave, Spotify...), the controls now act on that app:
+
+| Control | What it does |
+| --- | --- |
+| Seek | Drag the progress line (player bar, Dock, player card): the bar follows the pointer and the song moves once you let go. Wallsong asks the app through Windows' media controls; when the app doesn't allow that, the line stays read-only and says "This player doesn't allow seeking from Wallsong". A connected Spotify can also be moved through Spotify's own API |
+| Volume | Changes that app's own slider in Windows' volume mixer, so only the player gets louder or quieter (for a browser, that's the whole browser). If Windows has no separate slider for the app, it changes the system volume and says so. The mouse wheel moves it 5% a notch; the speaker mutes |
+| Like | Wallsong's own songs: your Liked list, as before. Another app's song: only when Spotify is connected and is playing that song (it saves it to your Spotify library). Hidden otherwise, e.g. for YouTube Music |
+
+While a window covers the screen (maximised or fullscreen), the wallpaper's frame loops and CSS animations stop. When another app starts playing, Wallsong's own YouTube player is stopped rather than paused, so it doesn't keep a video loaded.
+
+### Connect Spotify (optional)
+
+1. Go to https://developer.spotify.com/dashboard, sign in and create an app. Under Redirect URIs add exactly `http://127.0.0.1:43821/callback`, and tick Web API.
+2. In the app's User Management, add the Spotify account you listen with. (Development Mode: the app's owner needs Spotify Premium, and at most 5 accounts can use it.)
+3. Copy the app's Client ID. In Wallsong's tray menu choose **Connect Spotify...**: the first time it creates `wallsong.json` in Wallsong's config folder (`%APPDATA%pp.wallsong.desktop`) and opens it. Paste the Client ID as `"spotifyClientId": "..."`, save, and choose **Connect Spotify...** again.
+4. Approve in the browser page that opens. The tray item then reads **Disconnect Spotify**.
+
+Wallsong asks for: what's playing, your library (read and save) and moving playback. The sign-in is kept in `spotify-token.json` in the same folder and refreshed on its own; Disconnect deletes it.
+
 ## What came in v0.5.1
 
 | Area | What changed |
 | --- | --- |
 | Desktop icons always come back | However Wallsong ends (Ctrl+C or closing the terminal, End task, a `tauri dev` rebuild, a crash, Quit), the icons are back within a second. A small **icon guard** (a second, hidden `wallsong.exe --icon-guard <pid>`) waits for Wallsong to end and shows them. Explorer starts it, so it isn't part of Wallsong's process tree, which End task and `cargo run` end all at once. Ctrl+C and closing the terminal also show them straight away. With "On the desktop", starting Wallsong shows icons an older build left hidden. Your own Explorer "Show desktop icons" choice is never overridden |
 | Controls tile | A new Dock tile right after Now Playing, with every control of the v0.3 player bar in two rows: source, previous, play/pause (white circle), next, repeat, shuffle; like, more, lyrics on/off, lyrics timing, sleep timer, volume. Its menus are the bar's, opening upward from the tile; one click outside closes them. Added to your Dock automatically (once: remove it in Edit Dock and it stays removed) |
-| Now Playing tile | Fixed: the art sat at the bottom and "Not playing" was cut off. The art is centred, text never spills out, and nothing playing shows "Not playing" with a Search button. The progress line is seekable (Wallsong's own songs). Click the art or the title to open the player card |
+| Now Playing tile | Fixed: the art sat at the bottom and "Not playing" was cut off. The art is centred, text never spills out, and nothing playing shows "Not playing" with a Search button. The progress line can be dragged to seek (Wallsong's own songs, and other apps that allow it). Click the art or the title to open the player card |
 | Player card | Closed when Wallsong starts; if it was open last time, it comes back once a song is playing. Nothing playing: "Not playing" and a Search button instead of controls that can't do anything. Vinyl layouts: the album art label always shows (it could come out blank) |
 | Battery | A bolt and a slowly pulsing ring while charging; a plug and a solid green ring when plugged in and full; green, amber or red on battery, blinking every 4 s below 10%. The tooltip says "Charging · 76%", "Plugged in · fully charged" or "On battery · 54% · about 2 h 10 min left". Updates every 10 s, and at once when you plug in or unplug |
 | Settings > General | Tilt the song list and Desktop icons are back here (as in v0.4); Controls still has them too |
@@ -123,7 +144,7 @@ These can only be proven on real Windows. Do them in order and tell me which fai
 - [ ] **E1. Icons come back.** Start with `npm run tauri dev` (Dock mode, desktop icons "In the Dock", so they're hidden). Stop it each of these ways; each time the icons are back within 2 seconds: Ctrl+C in the terminal; closing the terminal window; saving a `.rs` file so dev rebuilds; End task in Task Manager; Quit from the tray.
 - [ ] **E2. Nothing missing.** Every feature in the v0.5.1 audit (wallpaper, player controls, overlay, settings, native) works in Dock mode, reachable on screen without opening a menu.
 - [ ] **E3. Controls tile.** Each button works (source, previous, play/pause, next, repeat, shuffle, like, more, lyrics, lyrics timing, sleep, volume). Each menu opens upward from the tile and closes with one click outside (or its own button).
-- [ ] **E4. Now Playing tile.** Idle: gradient art, "Not playing" and Search, all centred, nothing cut off. Playing: art, title, artist, times; clicking the line seeks; clicking the art or title opens the card.
+- [ ] **E4. Now Playing tile.** Idle: gradient art, "Not playing" and Search, all centred, nothing cut off. Playing: art, title, artist, times; dragging the line seeks (read-only with a hint when the playing app doesn't allow it); clicking the art or title opens the card.
 - [ ] **E5. Battery.** Plug in: the bolt and a pulsing ring appear within 2 seconds. Full on the charger: the plug and a solid green ring. Unplugged: green, amber or red, and the tooltip shows the time left.
 - [ ] **E6. Player bar.** Settings > Controls > Bottom of the screen > Player bar: the bar has everything it had in v0.3 (source, previous, play, next, repeat, art and title with the progress line, like, more, lyrics, lyrics timing, sleep, volume).
 
@@ -198,6 +219,7 @@ src/
                           ControlsTile: every player button),
                           DesktopPanel.tsx, PlayerCard.tsx + playerCard.css (8 layouts, mini window page),
                           PlayerBar (v0.3 bar and the icon row), popovers, menus, Library (song list, now starting),
+                          playerControls (seek drag, like, volume for every layout),
                           Browse (search, artist, album, cover flow), SettingsPanel, icons
   lyrics/                 LyricsStage.tsx (11 styles), lyrics.css, wordIcons.ts (Roll pictures)
   components/             Clock, GlowCanvas (GPU glow), EdgeGlow (fallback), Backdrop
@@ -211,7 +233,9 @@ src-tauri/src/
                           (and its 10 s / plug-in watcher), Recycle Bin, work area
   weather.rs              Open-Meteo weather and city search
   ytmusic.rs              search, suggestions, up next, videos, artist and album pages
-  media.rs                follows other apps; the source menu's list of apps
+  media.rs                follows other apps; the source menu's list of apps; seeking them
+  volume.rs               the followed app's volume in Windows' mixer (WASAPI), or the system volume
+  spotify.rs              optional Spotify connection (PKCE sign-in, like, seek)
   desktop.rs              behind-the-icons and above-the-icons layering, hiding the desktop icons,
                           starting a program through Explorer (the icon guard)
   audio.rs, lyrics.rs, meta.rs

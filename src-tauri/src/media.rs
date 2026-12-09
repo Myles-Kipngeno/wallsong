@@ -3,7 +3,9 @@
 //! Spotify, Chrome/Edge tabs (YouTube Music, SoundCloud...), Apple Music for
 //! Windows and most players publish their song here. Subscribes to WinRT SMTC
 //! change events to wake immediately when the browser switches songs or play
-//! state, with a 250 ms park timeout to smooth timeline extrapolation.
+//! state; between events only the timeline is read (every 500 ms while playing).
+//! The song's details and artwork are read again only when something says the
+//! song may have changed, with a slow safety check for apps that miss events.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -34,6 +36,11 @@ const POLL_ACTIVE: Duration = Duration::from_millis(500);
 const POLL_IDLE: Duration = Duration::from_millis(1500);
 /// Artwork often arrives a moment after the song changes; retry this many polls.
 const ARTWORK_RETRIES: u8 = 12;
+/// Song details are re-read on change events, a new song length, resume or a jump back to the
+/// start. Some Chromium builds skip the change event, so they're also re-read this often.
+const PROPS_SAFETY_MS: u64 = 5_000;
+/// Apps without a timeline give nothing else to notice a new song by, so check them sooner.
+const PROPS_SAFETY_NO_TIMELINE_MS: u64 = 1_500;
 
 fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
@@ -94,6 +101,15 @@ pub fn snapshot() -> MediaSnapshot {
         wake();
     }
     MediaSnapshot { track, position, lyrics }
+}
+
+/// The app id of the session being followed ("Spotify.exe", "Brave"...), or "" when none.
+pub fn current_source() -> String {
+    LAST_TRACK.lock().ok().and_then(|g| g.as_ref().map(|t| t.source.clone())).unwrap_or_default()
+}
+
+pub fn is_spotify(source: &str) -> bool {
+    source.to_lowercase().contains("spotify")
 }
 
 pub fn set_pinned(source: Option<String>) {
@@ -395,7 +411,7 @@ pub fn start(app: AppHandle) {
         let mut artwork_tries = 0u8;
         let mut clock = LocalClock::default();
         let mut last_sessions: Vec<SessionInfo> = vec![];
-        let mut last_pos_sent: Option<(u64, bool)> = None;
+        let mut last_pos_sent: Option<(u64, bool, bool)> = None;
         let mut tick = 0u32;
 
         loop {
@@ -427,8 +443,8 @@ pub fn start(app: AppHandle) {
                             artwork: None,
                         };
                         let position_ms = state.position_ms.unwrap_or_else(|| clock.now());
-                        let pos = Position { position_ms, playing: state.playing, sampled_at_ms: now_ms() };
-                        last_pos_sent = Some((position_ms, state.playing));
+                        let pos = Position { position_ms, playing: state.playing, sampled_at_ms: now_ms(), can_seek: state.can_seek };
+                        last_pos_sent = Some((position_ms, state.playing, state.can_seek));
 
                         if let Ok(mut g) = LAST_TRACK.lock() {
                             *g = Some(track.clone());
@@ -460,9 +476,9 @@ pub fn start(app: AppHandle) {
                     } else {
                         let position_ms = state.position_ms.unwrap_or_else(|| clock.now());
                         // Skip redundant IPC when paused and position hasn't moved.
-                        if state.playing || last_pos_sent != Some((position_ms, state.playing)) {
-                            last_pos_sent = Some((position_ms, state.playing));
-                            let pos = Position { position_ms, playing: state.playing, sampled_at_ms: now_ms() };
+                        if state.playing || last_pos_sent != Some((position_ms, state.playing, state.can_seek)) {
+                            last_pos_sent = Some((position_ms, state.playing, state.can_seek));
+                            let pos = Position { position_ms, playing: state.playing, sampled_at_ms: now_ms(), can_seek: state.can_seek };
                             if let Ok(mut g) = LAST_POSITION.lock() {
                                 *g = Some(pos.clone());
                             }
@@ -545,6 +561,7 @@ struct State {
     /// None when the app publishes no timeline; the local clock takes over.
     position_ms: Option<u64>,
     playing: bool,
+    can_seek: bool,
 }
 
 #[derive(Clone)]
@@ -563,10 +580,18 @@ static CACHED_PROPS: Mutex<Option<CachedMediaProps>> = Mutex::new(None);
 
 fn poll(session: &Session) -> Option<(State, Option<MediaProperties>)> {
     let source = session.SourceAppUserModelId().map(|h| h.to_string()).unwrap_or_default();
-    let playing = session
-        .GetPlaybackInfo()
-        .and_then(|i| i.PlaybackStatus())
+    let info = session.GetPlaybackInfo().ok();
+    let playing = info
+        .as_ref()
+        .and_then(|i| i.PlaybackStatus().ok())
         .map(|s| s == PlaybackStatus::Playing)
+        .unwrap_or(false);
+    // Whether the app accepts a new position from Windows' media controls. Spotify's desktop
+    // app may not, but a connected Spotify account can seek it through Spotify's own API.
+    let smtc_can_seek = info
+        .as_ref()
+        .and_then(|i| i.Controls().ok())
+        .and_then(|c| c.IsPlaybackPositionEnabled().ok())
         .unwrap_or(false);
 
     let timeline = session.GetTimelineProperties().ok()?;
@@ -589,8 +614,8 @@ fn poll(session: &Session) -> Option<(State, Option<MediaProperties>)> {
     let (title, artist, album) = {
         let mut guard = CACHED_PROPS.lock().ok();
         let now = now_ms();
-        // Refresh quickly (<= 1s) even if Chromium skips MediaPropertiesChanged, and invalidate
-        // immediately on play-state transitions or a backward jump to the start of a new song.
+        // Re-read on change events (dirty), a new song length (below), play-state transitions or a
+        // backward jump to the start of a new song; PROPS_SAFETY_MS covers a missed event.
         if let Some(Some(prev)) = guard.as_ref().map(|g| g.as_ref()) {
             if prev.session_id == source {
                 let resumed = !prev.last_playing && playing;
@@ -603,7 +628,7 @@ fn poll(session: &Session) -> Option<(State, Option<MediaProperties>)> {
                 }
             }
         }
-        let max_age = if end_ms == 0 { 500 } else { 1_000 };
+        let max_age = if end_ms == 0 { PROPS_SAFETY_NO_TIMELINE_MS } else { PROPS_SAFETY_MS };
         let reuse = (!dirty).then(|| {
             guard.as_ref().and_then(|c| c.as_ref()).filter(|c| {
                 c.session_id == source && c.duration_ms == end_ms && now.saturating_sub(c.last_fetched_ms) < max_age
@@ -648,6 +673,7 @@ fn poll(session: &Session) -> Option<(State, Option<MediaProperties>)> {
         return None;
     }
 
+    let can_seek = end_ms > 0 && (smtc_can_seek || (is_spotify(&source) && crate::spotify::connected()));
     Some((
         State {
             key: meta::track_key(&title, &artist, &album),
@@ -658,6 +684,7 @@ fn poll(session: &Session) -> Option<(State, Option<MediaProperties>)> {
             duration_ms: end_ms,
             position_ms,
             playing,
+            can_seek,
         },
         fresh_props,
     ))
@@ -680,6 +707,33 @@ fn fetch_lyrics(app: &AppHandle, track: &TrackInfo) {
     });
 }
 
+/// Moves the followed app to `seconds` through Windows' media session. Ok(false) when the app
+/// doesn't take a new position that way. Runs on its own WinRT thread.
+pub fn seek_smtc(seconds: f64) -> Result<bool, String> {
+    let ticks = (seconds.max(0.0) * 10_000_000.0) as i64;
+    let done = thread::spawn(move || -> Result<bool, String> {
+        init_winrt();
+        let manager = SessionManager::RequestAsync().and_then(|op| op.get()).map_err(|e| e.to_string())?;
+        let session = pick_session(&manager).ok_or("nothing is playing")?;
+        let allowed = session
+            .GetPlaybackInfo()
+            .and_then(|i| i.Controls())
+            .and_then(|c| c.IsPlaybackPositionEnabled())
+            .unwrap_or(false);
+        if !allowed {
+            return Ok(false);
+        }
+        session.TryChangePlaybackPositionAsync(ticks).and_then(|op| op.get()).map_err(|e| e.to_string())
+    })
+    .join()
+    .map_err(|_| "media seek thread panicked".to_string())??;
+    if done {
+        // Read the new position straight away instead of at the next poll.
+        wake();
+    }
+    Ok(done)
+}
+
 /// Play/pause/next/previous on the chosen session. Runs on its own WinRT thread.
 pub fn control(action: &str) -> Result<(), String> {
     let action = action.to_string();
@@ -697,4 +751,26 @@ pub fn control(action: &str) -> Result<(), String> {
     })
     .join()
     .map_err(|_| "media control thread panicked".to_string())?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Lists the media sessions Windows has right now and whether each takes a new position
+    /// (read only: nothing is seeked). cargo test --lib media::tests::live -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn live_sessions_can_seek() {
+        init_winrt();
+        let manager = SessionManager::RequestAsync().and_then(|op| op.get()).expect("media session manager");
+        for s in &manager.GetSessions().expect("sessions") {
+            let id = s.SourceAppUserModelId().map(|h| h.to_string()).unwrap_or_default();
+            let info = s.GetPlaybackInfo().ok();
+            let can = info.as_ref().and_then(|i| i.Controls().ok()).and_then(|c| c.IsPlaybackPositionEnabled().ok());
+            let status = info.as_ref().and_then(|i| i.PlaybackStatus().ok()).map(|st| st.0);
+            let end_ms = s.GetTimelineProperties().ok().and_then(|t| t.EndTime().ok()).map(|t| ticks_to_ms(t.Duration));
+            println!("{id}: can_seek={can:?} status={status:?} end_ms={end_ms:?}");
+        }
+    }
 }

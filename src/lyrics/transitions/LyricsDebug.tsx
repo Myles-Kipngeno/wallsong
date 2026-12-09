@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toPng } from "html-to-image";
 import { subscribeFrame } from "../../lib/frame";
-import type { TimedLine } from "../../lib/wordTiming";
+import type { TimedLine } from "../../lib/syllableTiming";
 import { FRAME, type MotionOptions } from "./engine";
 import { MotionStage } from "./MotionStage";
 import { MOTION_STYLES, isMotionStyle, type MotionMode } from "./scene";

@@ -1,6 +1,8 @@
 import { Depth } from "../lyrics/depth";
 import type { LineLike } from "../lyrics/depth/words";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { LyricGlobe } from "../components/LyricGlobe";
+import type { LyricLineIn } from "../lib/wordTiming";
 import { MotionStage, TIMELINES, isMotionStyle, type MotionMode, type MotionOptions } from "../lyrics/transitions";
 import { call } from "../lib/bus";
 import { inTauri } from "../lib/native";
@@ -188,8 +190,8 @@ function ColourRow({ label, value, onChange }: { label: string; value: string; o
 
 const pct = (v: number) => `${Math.round(v * 100)}%`;
 
-/** The style gallery: the newest (Depth, Cascade, Tape, Orbit, Slam, Mixed, Roll) first. */
-const NEWEST = ["depth", "cascade", "tape", "orbit", "slam", "mixed", "roll"];
+/** The style gallery: the newest (Globe, Depth, Cascade, Tape, Orbit, Slam, Mixed, Roll) first. */
+const NEWEST = ["globe", "depth", "cascade", "tape", "orbit", "slam", "mixed", "roll"];
 const GALLERY = [...NEWEST.map((id) => LYRIC_STYLES.find((s) => s.id === id)!), ...LYRIC_STYLES.filter((s) => !NEWEST.includes(s.id))];
 
 const isSection = (s: string | undefined): s is Section => SECTIONS.some((x) => x.id === s);
@@ -227,9 +229,11 @@ export function SettingsPanel({
 
   const pickStyle = (style: LyricStyle) => {
     // The big-word styles look best with the compact clock: switch it the first time only, so it can be switched back.
-    const bigWords = style === "roll" || isMotionStyle(style);
-    if (bigWords && !ly.rollClockApplied) void saveSettings({ lyrics: { style, rollClockApplied: true }, clock: { layout: "compact" } });
-    else void saveSettings({ lyrics: { style } });
+    const bigWords = style === "roll" || style === "globe" || isMotionStyle(style);
+    // The tray's "Lyric style" item goes back from Globe to the style picked before it.
+    const lyrics = style === "globe" && ly.style !== "globe" ? { style, previousStyle: ly.style } : { style };
+    if (bigWords && !ly.rollClockApplied) void saveSettings({ lyrics: { ...lyrics, rollClockApplied: true }, clock: { layout: "compact" } });
+    else void saveSettings({ lyrics });
   };
 
   return (
@@ -634,8 +638,44 @@ function DepthPreview() {
   );
 }
 
-/** Tiny static sample of each lyric style for the gallery (Depth and the motion styles move). */
+const GLOBE_SAMPLE: LyricLineIn[] = [
+  { time: 0, text: "your words wrap round the world" },
+  { time: 2.8, text: "and roll up a band" },
+  { time: 4.6, text: "when the line is full" },
+];
+/** The sample loops after this long (s). */
+const GLOBE_LOOP_S = 7.5;
+/** The globe is drawn at this size and scaled into the tile, so its words keep their shapes. */
+const GLOBE_FRAME = { w: 400, h: 250 };
+
+/** Globe, live: the real ball turning through a short sample, looping. */
+function GlobePreview() {
+  const frame = useRef<HTMLSpanElement>(null);
+  const [getTime] = useState(() => {
+    const start = performance.now();
+    return () => ((performance.now() - start) / 1000) % GLOBE_LOOP_S;
+  });
+  useLayoutEffect(() => {
+    const el = frame.current;
+    const tile = el?.parentElement;
+    if (!el || !tile) return;
+    const fit = () => (el.style.transform = `scale(${tile.clientWidth / GLOBE_FRAME.w})`);
+    fit();
+    const ro = new ResizeObserver(fit);
+    ro.observe(tile);
+    return () => ro.disconnect();
+  }, []);
+  return (
+    <span ref={frame} className="tp-globe-frame" style={{ width: GLOBE_FRAME.w, height: GLOBE_FRAME.h }}>
+      {/* Close up, so the words read at tile size: the ball fills the tile, top and bottom just cut off. */}
+      <LyricGlobe lines={GLOBE_SAMPLE} getTime={getTime} radius={Math.round(GLOBE_FRAME.h * 0.68)} label="Wallsong" />
+    </span>
+  );
+}
+
+/** Tiny static sample of each lyric style for the gallery (Globe, Depth and the motion styles move). */
 function StylePreview({ id }: { id: string }) {
+  if (id === "globe") return <GlobePreview />;
   if (id === "depth") return <DepthPreview />;
   if (isMotionStyle(id)) {
     const f = TILE_FRAMES[id];

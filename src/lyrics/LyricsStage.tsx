@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import type { LyricStyle } from "../lib/settings";
 import { currentLineIndex } from "../lib/lrc";
-import { wordsSung, type TimedLine } from "../lib/wordTiming";
+import { wordsSung, type TimedLine } from "../lib/syllableTiming";
 import { iconGoesFirst, wordIcon, WORD_ICON_PATHS, type WordIconId } from "./wordIcons";
 import { beat } from "../lib/beat";
 import { subscribeFrame } from "../lib/frame";
@@ -505,7 +505,8 @@ function DepthStyle({ lines, index, sung }: StyleProps) {
   return <Depth lines={adapted} index={index} sung={sung} />;
 }
 
-type ClassicStyle = Exclude<LyricStyle, MotionMode>;
+// The globe (src/lyrics/globe) is drawn by the wallpaper itself: it needs the song, not these lines.
+type ClassicStyle = Exclude<LyricStyle, MotionMode | "globe">;
 
 const STYLES: Record<ClassicStyle, (p: StyleProps) => React.ReactElement> = {
   stack: Stack,
@@ -526,7 +527,7 @@ const DEFAULT_MOTION: MotionOptions = { size: 1, orbitLook: "flat", albumColours
 
 interface StageProps {
   lines: TimedLine[];
-  style: LyricStyle;
+  style: Exclude<LyricStyle, "globe">;
   /** Song time for the lyrics (offset and reading lead already applied). */
   timeMs: () => number;
   playing?: boolean;
