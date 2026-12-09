@@ -63,8 +63,10 @@ const iconUrl = (it: DeskItem) => `http://wallsong-icon.localhost/${it.id}?v=${i
 
 const byName = (a: DeskItem, b: DeskItem) => a.name.localeCompare(b.name, undefined, { sensitivity: "base", numeric: true });
 
-function wordsOf(name: string): string[] {
-  const words = name
+function wordsOf(name: string, kind: DeskItem["kind"]): string[] {
+  // With "File name extensions" on, a shown ".pdf" must not make a "Pdf" stack.
+  const base = kind === "file" ? name.replace(/\.[a-z0-9]{1,5}$/i, "") : name;
+  const words = base
     .toLowerCase()
     .split(/[^\p{L}\p{N}]+/u)
     .filter((w) => w.length >= 2 && !/^\d+$/.test(w) && !STOP_WORDS.has(w));
@@ -94,7 +96,7 @@ export function groupItems(items: DeskItem[], shelf: Settings["shelf"]): { pinne
   const rest = items.filter((i) => !pinnedKeys.has(i.key));
 
   const counts = new Map<string, number>();
-  for (const i of items) if (i.kind !== "system") for (const w of wordsOf(i.name)) counts.set(w, (counts.get(w) ?? 0) + 1);
+  for (const i of items) if (i.kind !== "system") for (const w of wordsOf(i.name, i.kind)) counts.set(w, (counts.get(w) ?? 0) + 1);
 
   const stacks = new Map<string, DeskItem[]>();
   const put = (name: string, item: DeskItem) => (stacks.get(name) ?? stacks.set(name, []).get(name)!).push(item);
@@ -108,7 +110,7 @@ export function groupItems(items: DeskItem[], shelf: Settings["shelf"]): { pinne
       put(SYSTEM, item);
       continue;
     }
-    const word = wordsOf(item.name)
+    const word = wordsOf(item.name, item.kind)
       .filter((w) => (counts.get(w) ?? 0) >= 3)
       .sort((a, b) => counts.get(b)! - counts.get(a)! || a.localeCompare(b))[0];
     if (word) put(titleCase(word), item);
@@ -220,16 +222,23 @@ export function Shelf({ settings, workArea, open, setOpen, onToast }: Props) {
   const togglePin = (it: DeskItem) => (isPinned(it) ? save({ shelf: { pinned: pinnedKeys.filter((k) => k !== it.key) } }) : moveTo(it, PINNED));
 
   // ---------- the Windows context menu, with our row above it ----------
-  const [menu, setMenu] = useState<{ item: DeskItem; left: number; bottom: number } | null>(null);
+  // Our row sits 6 px above the Windows menu, or 6 px below it when the menu starts too near the
+  // top of the screen for the row to fit above.
+  const [menu, setMenu] = useState<{ item: DeskItem; left: number; bottom?: number; top?: number } | null>(null);
   const [moveFor, setMoveFor] = useState<{ item: DeskItem; left: number; bottom: number } | null>(null);
+  const moveRef = useRef<HTMLDivElement>(null);
   const session = useRef({ done: true });
   useEffect(() => {
     if (!inTauri) return;
     let off: (() => void) | undefined;
     let disposed = false;
-    on<{ left: number; top: number }>("desktop-menu-rect", (r) => {
+    on<{ left: number; top: number; right: number; bottom: number }>("desktop-menu-rect", (r) => {
       const p = toCss(r.left, r.top);
-      setMenu((m) => m && { ...m, left: p.x, bottom: window.innerHeight - (p.y - 6) });
+      const end = toCss(r.right, r.bottom);
+      const rowH = document.querySelector<HTMLElement>(".sh-row")?.offsetHeight ?? 36;
+      setMenu((m) =>
+        m && (p.y - 6 - rowH >= 4 ? { item: m.item, left: p.x, bottom: window.innerHeight - (p.y - 6) } : { item: m.item, left: p.x, top: end.y + 6 }),
+      );
     }).then((u) => (disposed ? u() : (off = u)));
     return () => {
       disposed = true;
@@ -237,13 +246,31 @@ export function Shelf({ settings, workArea, open, setOpen, onToast }: Props) {
     };
   }, []);
 
-  const runRow = (action: string | undefined, it: DeskItem, at: { left: number; bottom: number }) => {
+  const runRow = (action: string | undefined, it: DeskItem) => {
     if (action === "pin") togglePin(it);
     else if (action === "move") {
-      setMoveFor({ item: it, ...at });
+      // The Move menu grows up from where our row was (and is kept on screen once it's drawn).
+      const box = document.querySelector<HTMLElement>(".sh-row")?.getBoundingClientRect();
+      setMoveFor({ item: it, left: box?.left ?? window.innerWidth / 2, bottom: window.innerHeight - (box?.top ?? window.innerHeight / 2) + 6 });
       setOpen("shelf");
     }
   };
+
+  // Keep the Move menu on screen: when there's no room above the row, it hangs from the top edge.
+  useLayoutEffect(() => {
+    const el = moveRef.current;
+    if (!el || !moveFor) return;
+    el.style.top = "";
+    el.style.bottom = `${moveFor.bottom}px`;
+    el.style.left = `${moveFor.left}px`;
+    // Layout box (offset*), not the opening scale animation.
+    if (el.offsetTop < 8) {
+      el.style.bottom = "";
+      el.style.top = "8px";
+    }
+    const maxLeft = window.innerWidth - el.offsetWidth - 8;
+    if (el.offsetLeft > maxLeft) el.style.left = `${Math.max(8, maxLeft)}px`;
+  }, [moveFor, stacks]);
 
   const showMenu = async (it: DeskItem, e: React.MouseEvent) => {
     e.preventDefault();
@@ -251,8 +278,7 @@ export function Shelf({ settings, workArea, open, setOpen, onToast }: Props) {
     setTip(null);
     setMoveFor(null);
     // Placed for real once the core says where Windows put its menu.
-    const at = { left: -9999, bottom: 0 };
-    setMenu({ item: it, ...at });
+    setMenu({ item: it, left: -9999, bottom: 0 });
     const s = { done: false };
     session.current = s;
     menuUp = true;
@@ -267,10 +293,9 @@ export function Shelf({ settings, workArea, open, setOpen, onToast }: Props) {
     if (r && !r.verb && !s.done) {
       const p = toCss(r.x, r.y);
       const row = document.elementFromPoint(p.x, p.y)?.closest<HTMLElement>("[data-row]");
-      const box = document.querySelector<HTMLElement>(".sh-row")?.getBoundingClientRect();
       if (row) {
         s.done = true;
-        runRow(row.dataset.row, it, { left: box?.left ?? p.x, bottom: window.innerHeight - (box?.top ?? p.y) + 6 });
+        runRow(row.dataset.row, it);
       }
     }
     setMenu(null);
@@ -437,6 +462,13 @@ export function Shelf({ settings, workArea, open, setOpen, onToast }: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
+  // The open stack can vanish under us (its last item deleted from the Windows menu, renamed
+  // out of a name stack, moved away). Nothing on screen must not stay "open": the overlay's
+  // invisible scrim would swallow the next click on the desktop.
+  useEffect(() => {
+    if (open === "shelf" && !shown && !moveFor && !renaming) setOpen(null);
+  }, [open, shown, moveFor, renaming, setOpen]);
+
   const itemProps = (it: DeskItem) => ({
     onClick: () => onClick(it),
     onContextMenu: (e: React.MouseEvent) => void showMenu(it, e),
@@ -471,6 +503,52 @@ export function Shelf({ settings, workArea, open, setOpen, onToast }: Props) {
 
   const renamingPinned = renaming && isPinned(renaming) ? renaming : null;
   const pinRect = renamingPinned ? pinButtons.current.get(renamingPinned.key)?.getBoundingClientRect() : null;
+
+  // ---------- our floating pieces over the player bar and the open stack ----------
+  // The overlay window is transparent, so backdrop-filter there only sees empty pixels: glass
+  // over the player bar (or over the open stack) can't frost it, and what's under would show
+  // through sharp. Instead the layer under each open piece is cut out in the piece's rounded
+  // shape; the wallpaper's blur patch under the piece then shows through, as frosted glass would.
+  useLayoutEffect(() => {
+    const host = shelfRef.current?.parentElement;
+    if (!host) return;
+    const pieces = (sel: string) => [...host.querySelectorAll<HTMLElement>(sel)].filter((el) => el.style.visibility !== "hidden");
+    /** The piece's rounded box as a path, in the coordinates of a layer at (ox, oy). */
+    const hole = (el: HTMLElement, ox: number, oy: number) => {
+      // Layout boxes (offset*) ignore the opening scale animation; the pills are centred with translateX(-50%).
+      const centred = el.classList.contains("sh-tip") || el.classList.contains("sh-rename-pin");
+      const x = el.offsetLeft - (centred ? el.offsetWidth / 2 : 0) - ox;
+      const y = el.offsetTop - oy;
+      const [w, h] = [el.offsetWidth, el.offsetHeight];
+      const r = Math.min(parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0, w / 2, h / 2);
+      return `M${x + r} ${y}H${x + w - r}A${r} ${r} 0 0 1 ${x + w} ${y + r}V${y + h - r}A${r} ${r} 0 0 1 ${x + w - r} ${y + h}H${x + r}A${r} ${r} 0 0 1 ${x} ${y + h - r}V${y + r}A${r} ${r} 0 0 1 ${x + r} ${y}Z`;
+    };
+    /** Sets `prop` on `el` to a mask that keeps everything but the holes (or clears it). */
+    const cut = (el: HTMLElement, prop: string, holes: string[]) => {
+      if (!holes.length) return el.style.removeProperty(prop);
+      const [W, H] = [el.offsetWidth, el.offsetHeight];
+      const svg = `<svg xmlns='http://www.w3.org/2000/svg' width='${W}' height='${H}'><path fill-rule='evenodd' d='M0 0H${W}V${H}H0Z${holes.join("")}'/></svg>`;
+      el.style.setProperty(prop, `url("data:image/svg+xml,${encodeURIComponent(svg)}")`);
+    };
+    // The bar layer covers the whole overlay: cut under every piece of ours.
+    cut(host, "--sh-cut", pieces(".sh-pop, .sh-move, .sh-row, .sh-tip, .sh-rename-pin").map((el) => hole(el, 0, 0)));
+    // The open stack: its contents (header, grid) are cut under our menus that float over it.
+    // Not the popover itself: a mask would clip its shadow.
+    const pop = popRef.current;
+    if (pop) {
+      const over = pieces(".sh-move, .sh-row");
+      for (const part of pop.children as HTMLCollectionOf<HTMLElement>) {
+        cut(part, "--sh-cut-pop", over.map((el) => hole(el, pop.offsetLeft + pop.clientLeft + part.offsetLeft, pop.offsetTop + pop.clientTop + part.offsetTop)));
+      }
+    }
+  });
+  useEffect(() => {
+    // Captured now: by unmount the ref is already cleared.
+    const host = shelfRef.current?.parentElement;
+    return () => {
+      host?.style.removeProperty("--sh-cut");
+    };
+  }, []);
 
   return (
     <>
@@ -568,7 +646,7 @@ export function Shelf({ settings, workArea, open, setOpen, onToast }: Props) {
       )}
 
       {menu && (
-        <div className="sh-row sh-glass sh-keep" data-hit style={{ left: menu.left, bottom: menu.bottom, visibility: menu.left < -1000 ? "hidden" : "visible" }}>
+        <div className="sh-row sh-glass sh-keep" data-hit style={{ left: menu.left, bottom: menu.bottom, top: menu.top, visibility: menu.left < -1000 ? "hidden" : "visible" }}>
           {(["pin", "move"] as const).map((action) => (
             <button
               key={action}
@@ -576,7 +654,7 @@ export function Shelf({ settings, workArea, open, setOpen, onToast }: Props) {
               onClick={() => {
                 if (session.current.done) return;
                 session.current.done = true;
-                runRow(action, menu.item, { left: menu.left, bottom: menu.bottom });
+                runRow(action, menu.item);
                 setMenu(null);
               }}
             >
@@ -587,7 +665,7 @@ export function Shelf({ settings, workArea, open, setOpen, onToast }: Props) {
       )}
 
       {moveFor && open === "shelf" && (
-        <div className="sh-move sh-glass sh-keep" data-hit style={{ left: moveFor.left, bottom: moveFor.bottom }} role="menu">
+        <div ref={moveRef} className="sh-move sh-glass sh-keep" data-hit style={{ left: moveFor.left, bottom: moveFor.bottom }} role="menu">
           <p>Move {moveFor.item.name} to</p>
           {[PINNED, ...stacks.map((s) => s.name), ...FIXED.filter((n) => !stacks.some((s) => s.name === n) && n !== SYSTEM)].map((name) => (
             <button

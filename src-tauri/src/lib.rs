@@ -84,6 +84,9 @@ const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreen
 static HIT_REGIONS: Mutex<Vec<(f64, f64, f64, f64)>> = Mutex::new(Vec::new());
 /// Bumped whenever HIT_REGIONS changes so hit-testing skips work when the cursor is idle.
 static HIT_REGIONS_REV: AtomicU64 = AtomicU64::new(0);
+/// Set while the shelf drags an item out: hit-testing leaves the control layer click-through,
+/// then applies its own answer again afterwards.
+static HIT_PAUSED: AtomicBool = AtomicBool::new(false);
 /// Keep-awake is on in Settings, and music is playing.
 static KEEP_AWAKE: AtomicBool = AtomicBool::new(false);
 static PLAYING: AtomicBool = AtomicBool::new(false);
@@ -215,7 +218,22 @@ async fn desktop_rename(id: String, name: String) -> Result<(), String> {
 #[tauri::command]
 async fn desktop_drag_out(app: AppHandle, id: String) -> Result<u32, String> {
     #[cfg(windows)]
-    return desktop_shelf::on_main_thread(&app, move || desktop_shelf::drag_out(&id)).await?;
+    {
+        let overlay = app.get_webview_window("overlay");
+        return desktop_shelf::on_main_thread(&app, move || {
+            // An open stack's scrim makes the whole control layer catch the mouse, so the drop would
+            // land on Wallsong itself. Let the mouse through for the whole drag (immediate here, on
+            // the main thread) and keep hit-testing from turning it back on until the drag ends.
+            HIT_PAUSED.store(true, Ordering::Release);
+            if let Some(o) = &overlay {
+                let _ = o.set_ignore_cursor_events(true);
+            }
+            let result = desktop_shelf::drag_out(&id);
+            HIT_PAUSED.store(false, Ordering::Release);
+            result
+        })
+        .await?;
+    }
     #[cfg(not(windows))]
     {
         let _ = (app, id);
@@ -585,6 +603,12 @@ fn start_hit_testing(app: AppHandle) {
             let cursor = desktop::cursor();
             #[cfg(not(windows))]
             let cursor: Option<(i32, i32)> = None;
+            if HIT_PAUSED.load(Ordering::Acquire) {
+                interactive = None;
+                last_rev = u64::MAX;
+                std::thread::sleep(Duration::from_millis(33));
+                continue;
+            }
             let rev = HIT_REGIONS_REV.load(Ordering::Acquire);
             let moved = cursor != last_cursor;
             if moved || rev != last_rev {

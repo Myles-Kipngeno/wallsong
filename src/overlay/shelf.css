@@ -131,6 +131,13 @@
   text-overflow: ellipsis;
 }
 
+/* The player bar layer is cut out under the shelf's open pieces (see Shelf.tsx: the transparent
+   overlay can't blur its own content, so the wallpaper's blur shows through instead). */
+.overlay > .vu-dock {
+  -webkit-mask: var(--sh-cut, none) 0 0 / 100% 100% no-repeat;
+  mask: var(--sh-cut, none) 0 0 / 100% 100% no-repeat;
+}
+
 /* ---------- the open stack: 12 px above the shelf, grown out of its button ---------- */
 
 /* The popover: 4 columns of 76 px cells, 6 px apart, 16 px padding, 1 px border. */
@@ -142,6 +149,11 @@
   border-radius: 18px;
   box-shadow: 0 18px 50px rgba(0, 0, 0, 0.45);
   animation: sh-pop 180ms var(--sh-ease);
+}
+/* Its contents are cut out under our row and Move menu when they float over it (see Shelf.tsx). */
+.sh-pop > * {
+  -webkit-mask: var(--sh-cut-pop, none) 0 0 / 100% 100% no-repeat;
+  mask: var(--sh-cut-pop, none) 0 0 / 100% 100% no-repeat;
 }
 @keyframes sh-pop { from { opacity: 0; transform: scale(0.96); } }
 .sh-pop-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
