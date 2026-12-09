@@ -1,4 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { Depth } from "../lyrics/depth";
+import type { LineLike } from "../lyrics/depth/words";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { LyricGlobe } from "../components/LyricGlobe";
+import type { LyricLineIn } from "../lib/wordTiming";
+import { MotionStage, TIMELINES, isMotionStyle, type MotionMode, type MotionOptions } from "../lyrics/transitions";
 import { call } from "../lib/bus";
 import { inTauri } from "../lib/native";
 import { CLOCK_FONTS, LYRIC_FONTS } from "../lib/fonts";
@@ -10,7 +15,7 @@ import { resetDock } from "./Dock";
 import { Icon, type IconName } from "./icons";
 import { CardPreview } from "./PlayerCard";
 
-type Section = "lyrics" | "clock" | "glow" | "colours" | "video" | "displays" | "controls" | "dock" | "card" | "general";
+type Section = "lyrics" | "clock" | "glow" | "colours" | "video" | "displays" | "controls" | "desktop" | "dock" | "card" | "general";
 
 const SECTIONS: Array<{ id: Section; label: string; icon: IconName }> = [
   { id: "lyrics", label: "Lyrics", icon: "lyrics" },
@@ -20,6 +25,7 @@ const SECTIONS: Array<{ id: Section; label: string; icon: IconName }> = [
   { id: "video", label: "Video", icon: "video" },
   { id: "displays", label: "Displays", icon: "monitor" },
   { id: "controls", label: "Controls", icon: "bottom" },
+  { id: "desktop", label: "Desktop", icon: "grid" },
   { id: "dock", label: "Dock", icon: "dock" },
   { id: "card", label: "Player card", icon: "card" },
   { id: "general", label: "General", icon: "settings" },
@@ -184,8 +190,8 @@ function ColourRow({ label, value, onChange }: { label: string; value: string; o
 
 const pct = (v: number) => `${Math.round(v * 100)}%`;
 
-/** The style gallery: the newest (Roll, Orbit, Tape, Cascade, Slam) first. */
-const NEWEST = ["roll", "orbit", "tape", "cascade", "slam"];
+/** The style gallery: the newest (Globe, Depth, Cascade, Tape, Orbit, Slam, Mixed, Roll) first. */
+const NEWEST = ["globe", "depth", "cascade", "tape", "orbit", "slam", "mixed", "roll"];
 const GALLERY = [...NEWEST.map((id) => LYRIC_STYLES.find((s) => s.id === id)!), ...LYRIC_STYLES.filter((s) => !NEWEST.includes(s.id))];
 
 const isSection = (s: string | undefined): s is Section => SECTIONS.some((x) => x.id === s);
@@ -223,9 +229,11 @@ export function SettingsPanel({
 
   const pickStyle = (style: LyricStyle) => {
     // The big-word styles look best with the compact clock: switch it the first time only, so it can be switched back.
-    const bigWords = style === "roll" || style === "orbit" || style === "tape" || style === "cascade" || style === "slam";
-    if (bigWords && !ly.rollClockApplied) void saveSettings({ lyrics: { style, rollClockApplied: true }, clock: { layout: "compact" } });
-    else void saveSettings({ lyrics: { style } });
+    const bigWords = style === "roll" || style === "globe" || isMotionStyle(style);
+    // The tray's "Lyric style" item goes back from Globe to the style picked before it.
+    const lyrics = style === "globe" && ly.style !== "globe" ? { style, previousStyle: ly.style } : { style };
+    if (bigWords && !ly.rollClockApplied) void saveSettings({ lyrics: { ...lyrics, rollClockApplied: true }, clock: { layout: "compact" } });
+    else void saveSettings({ lyrics });
   };
 
   return (
@@ -267,6 +275,20 @@ export function SettingsPanel({
             </div>
             <p className="set-hint">Stack, Stars and Icons use this font; the other styles have their own lettering.</p>
             <Slider label="Text size" value={ly.size} min={0.6} max={1.8} step={0.05} format={pct} onChange={(size) => void saveSettings({ lyrics: { size } })} />
+            {(ly.style === "orbit" || ly.style === "mixed") && (
+              <Segmented
+                label="Orbit look"
+                value={ly.orbitLook}
+                options={[
+                  { id: "flat", label: "Flat" },
+                  { id: "deep", label: "Deep" },
+                ]}
+                onChange={(orbitLook) => void saveSettings({ lyrics: { orbitLook } })}
+              />
+            )}
+            {isMotionStyle(ly.style) && (
+              <Toggle label="Use album colours" value={ly.albumColours} onChange={(albumColours) => void saveSettings({ lyrics: { albumColours } })} />
+            )}
             <Toggle label="Show lyrics" value={ly.visible} onChange={(visible) => void saveSettings({ lyrics: { visible } })} />
           </>
         )}
@@ -402,28 +424,37 @@ export function SettingsPanel({
         {section === "controls" && (
           <>
             <Segmented
-              label="Bottom of the screen"
+              label="Bottom layout"
               value={settings.controls.bottom}
               options={[
+                { id: "bar", label: "Player bar (video)" },
                 { id: "dock", label: "Dock" },
-                { id: "bar", label: "Player bar" },
               ]}
               onChange={(bottom) => void saveSettings({ controls: { bottom } })}
             />
+            <p className="set-hint">Player bar: the glass bar with the song list and search above it. Dock: the tiles (clock, weather, calendar, battery, desktop, recycle bin).</p>
+            <Toggle label="Tilt the song list" value={settings.controls.tilt} onChange={(tilt) => void saveSettings({ controls: { tilt } })} />
+          </>
+        )}
+
+        {section === "desktop" && (
+          <>
             <Segmented
               label="Desktop icons"
               value={settings.general.desktopIcons}
               options={[
-                { id: "dock", label: "In the Dock" },
-                { id: "desktop", label: "On the desktop" },
+                { id: "shelf", label: "Shelf" },
+                { id: "desktop", label: "Keep my layout" },
+                { id: "dock", label: "Hidden" },
               ]}
               onChange={(desktopIcons) => void saveSettings({ general: { desktopIcons } })}
             />
             <p className="set-hint">
-              In the Dock, your desktop icons are hidden from the desktop and open from the Dock's Desktop tile. With the player bar there's no Dock to hold them, so they stay on
-              the desktop.
+              Shelf: your desktop items in a slim glass shelf along the bottom, with pinned items and stacks. They're still the real items: open, right-click, rename, drag
+              out to Explorer, or drop files on the shelf to copy them to your Desktop. Windows' own icons are hidden meanwhile, and their layout comes back exactly when you
+              quit, pick Keep my layout, or use "Restore my icon layout" in the tray menu. Keep my layout: Windows' icons, untouched. Hidden: they open from the Dock's
+              Desktop tile.
             </p>
-            <Toggle label="Tilt the song list" value={settings.controls.tilt} onChange={(tilt) => void saveSettings({ controls: { tilt } })} />
           </>
         )}
 
@@ -497,15 +528,6 @@ export function SettingsPanel({
             <Toggle label="Keep the screen awake while music plays" value={settings.keepAwake} onChange={(keepAwake) => void saveSettings({ keepAwake })} />
             {/* Back where v0.4 had them; Controls shows the same two settings. */}
             <Toggle label="Tilt the song list" value={settings.controls.tilt} onChange={(tilt) => void saveSettings({ controls: { tilt } })} />
-            <Segmented
-              label="Desktop icons"
-              value={settings.general.desktopIcons}
-              options={[
-                { id: "dock", label: "In the Dock" },
-                { id: "desktop", label: "On the desktop" },
-              ]}
-              onChange={(desktopIcons) => void saveSettings({ general: { desktopIcons } })}
-            />
             <h3>Updates</h3>
             <Segmented
               label="Auto-updates"
@@ -533,6 +555,13 @@ export function SettingsPanel({
                 </button>
               )}
             </div>
+            <h3>Troubleshooting</h3>
+            <Toggle
+              label="Desktop debug log"
+              value={settings.general.desktopDebugLog}
+              onChange={(desktopDebugLog) => void saveSettings({ general: { desktopDebugLog } })}
+            />
+            {settings.general.desktopDebugLog && <p className="set-hint">Writing to %LOCALAPPDATA%\Wallsong\desktop.log. Turn it off when you're done.</p>}
             <p className="set-hint">Ctrl+Alt+Space opens search from anywhere. Quit from the Wallsong icon by the clock.</p>
             <p className="set-hint">Wallsong {updateState?.currentVersion ?? "0.5.4"}</p>
           </>
@@ -567,8 +596,91 @@ function updateSummary(u?: UpdateStatus | null): string {
   }
 }
 
-/** Tiny static sample of each lyric style for the gallery. */
+const TILE_OPTIONS: MotionOptions = { size: 1, orbitLook: "flat", albumColours: false, accent: "#ff3d14", secondary: "#e6c02c" };
+
+/** Gallery tiles for the motion styles: one still frame of the real style, from a test timeline. */
+const TILE_FRAMES: Record<MotionMode, { timeline: string; timeMs: () => number }> = {
+  cascade: { timeline: "cascade-fast", timeMs: () => 1090 },
+  tape: { timeline: "tape", timeMs: () => 1580 },
+  orbit: { timeline: "orbit", timeMs: () => 1600 },
+  slam: { timeline: "slam", timeMs: () => 1170 },
+  mixed: { timeline: "mixed", timeMs: () => 4500 },
+};
+
+const DEPTH_SAMPLE: LineLike[] = [{ text: "your words fly up to the stars", startMs: 0 }];
+const DEPTH_WORDS = DEPTH_SAMPLE[0].text.split(" ").length;
+
+/**
+ * Depth, live: the camera flies one word on every 0.9 s. Depth places its words by the
+ * window's size, so it draws on a window-sized frame scaled down into the tile.
+ */
+function DepthPreview() {
+  const frame = useRef<HTMLSpanElement>(null);
+  const [sung, setSung] = useState(1);
+  useEffect(() => {
+    const id = setInterval(() => setSung((s) => (s % DEPTH_WORDS) + 1), 900);
+    return () => clearInterval(id);
+  }, []);
+  useLayoutEffect(() => {
+    const el = frame.current;
+    const tile = el?.parentElement;
+    if (!el || !tile) return;
+    const fit = () => (el.style.transform = `scale(${tile.clientWidth / window.innerWidth}, ${tile.clientHeight / window.innerHeight})`);
+    fit();
+    const ro = new ResizeObserver(fit);
+    ro.observe(tile);
+    return () => ro.disconnect();
+  }, []);
+  return (
+    <span ref={frame} className="tp-depth-frame">
+      <Depth lines={DEPTH_SAMPLE} index={0} sung={sung} />
+    </span>
+  );
+}
+
+const GLOBE_SAMPLE: LyricLineIn[] = [
+  { time: 0, text: "your words wrap round the world" },
+  { time: 2.8, text: "and roll up a band" },
+  { time: 4.6, text: "when the line is full" },
+];
+/** The sample loops after this long (s). */
+const GLOBE_LOOP_S = 7.5;
+/** The globe is drawn at this size and scaled into the tile, so its words keep their shapes. */
+const GLOBE_FRAME = { w: 400, h: 250 };
+
+/** Globe, live: the real ball turning through a short sample, looping. */
+function GlobePreview() {
+  const frame = useRef<HTMLSpanElement>(null);
+  const [getTime] = useState(() => {
+    const start = performance.now();
+    return () => ((performance.now() - start) / 1000) % GLOBE_LOOP_S;
+  });
+  useLayoutEffect(() => {
+    const el = frame.current;
+    const tile = el?.parentElement;
+    if (!el || !tile) return;
+    const fit = () => (el.style.transform = `scale(${tile.clientWidth / GLOBE_FRAME.w})`);
+    fit();
+    const ro = new ResizeObserver(fit);
+    ro.observe(tile);
+    return () => ro.disconnect();
+  }, []);
+  return (
+    <span ref={frame} className="tp-globe-frame" style={{ width: GLOBE_FRAME.w, height: GLOBE_FRAME.h }}>
+      {/* Close up, so the words read at tile size: the ball fills the tile, top and bottom just cut off. */}
+      <LyricGlobe lines={GLOBE_SAMPLE} getTime={getTime} radius={Math.round(GLOBE_FRAME.h * 0.68)} label="Wallsong" />
+    </span>
+  );
+}
+
+/** Tiny static sample of each lyric style for the gallery (Globe, Depth and the motion styles move). */
 function StylePreview({ id }: { id: string }) {
+  if (id === "globe") return <GlobePreview />;
+  if (id === "depth") return <DepthPreview />;
+  if (isMotionStyle(id)) {
+    const f = TILE_FRAMES[id];
+    return <MotionStage still lines={TIMELINES[f.timeline].lines} mode={id} timeMs={f.timeMs} options={TILE_OPTIONS} />;
+  }
   switch (id) {
     case "roll":
       return (
@@ -578,31 +690,6 @@ function StylePreview({ id }: { id: string }) {
           <b className="rn">roll</b>
         </>
       );
-    case "orbit":
-      return (
-        <span className="orb">
-          <b className="o1">So</b>
-          <b className="o2">call</b>
-          <b className="o3">out</b>
-        </span>
-      );
-    case "tape":
-      return (
-        <>
-          <b className="s">see the</b>
-          <b className="x">road</b>
-        </>
-      );
-    case "cascade":
-      return (
-        <>
-          <b className="o2">runnin'</b>
-          <b className="o1 box">summer,</b>
-          <b className="n">brand-new</b>
-        </>
-      );
-    case "slam":
-      return <b>So</b>;
     case "drop":
       return (
         <>

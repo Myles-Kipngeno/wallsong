@@ -7,6 +7,7 @@ import { CARD_LAYOUTS, saveSettings, useSettings, type CardLayout, type Settings
 import type { LyricLineNow, WsState } from "../lib/types";
 import { Icon, type IconName } from "./icons";
 import { anchorOf, ContextMenu, Floating, type Anchor, type MenuEntry } from "./menus";
+import { useSeekBar, useVolume } from "./playerControls";
 import { SleepPopover, SourcePopover, TimingPopover, VolumePopover } from "./popovers";
 import { Art, command, formatTime, getWsState, livePosition, useSessions, useWs, type WorkArea } from "./shared";
 import { subscribeFrame } from "../lib/frame";
@@ -184,43 +185,32 @@ interface ContentProps {
   onSearch: () => void;
 }
 
-function CardProgressRow({
-  ws,
-  own,
-  durationMs,
-  seek,
-  remaining = false,
-}: {
-  ws: WsState | null;
-  own: boolean;
-  durationMs: number;
-  seek: (e: React.MouseEvent<HTMLDivElement>) => void;
-  remaining?: boolean;
-}) {
+function CardProgressRow({ ws, durationMs, remaining = false }: { ws: WsState | null; durationMs: number; remaining?: boolean }) {
   const barRef = useRef<HTMLElement>(null);
   const curRef = useRef<HTMLSpanElement>(null);
   const durRef = useRef<HTMLSpanElement>(null);
+  const drawBar = () => {
+    if (barRef.current) barRef.current.style.transform = `scaleX(${seekBar.fraction().toFixed(4)})`;
+  };
+  const seekBar = useSeekBar(ws, undefined, () => drawBar());
+  const { fraction, positionMs } = seekBar;
 
   useEffect(() => {
     return subscribeFrame(() => {
-      const state = getWsState();
-      const dur = state?.track?.durationMs ?? 0;
-      if (barRef.current && dur > 0) {
-        const p = Math.min(1, livePosition(state) / dur);
-        barRef.current.style.transform = `scaleX(${p.toFixed(4)})`;
-      }
-    }, 30);
-  }, []);
+      const dur = getWsState()?.track?.durationMs ?? 0;
+      if (barRef.current && dur > 0) barRef.current.style.transform = `scaleX(${fraction().toFixed(4)})`;
+      // A few times a second is as smooth as 30 for a line this slow; a drag redraws at once.
+    }, 8);
+  }, [fraction]);
 
   useEffect(() => {
     return subscribeFrame(() => {
-      const state = getWsState();
-      const dur = state?.track?.durationMs ?? 0;
-      const pos = livePosition(state);
+      const dur = getWsState()?.track?.durationMs ?? 0;
+      const pos = positionMs();
       if (curRef.current) curRef.current.textContent = formatTime(pos);
       if (durRef.current) durRef.current.textContent = remaining ? `-${formatTime(Math.max(0, dur - pos))}` : formatTime(dur);
     }, 4);
-  }, [remaining]);
+  }, [remaining, positionMs]);
 
   const initialPos = livePosition(ws);
   const initialProg = durationMs > 0 ? Math.min(1, initialPos / durationMs) : 0;
@@ -228,7 +218,7 @@ function CardProgressRow({
   return (
     <div className="pc-progress">
       <span ref={curRef}>{formatTime(initialPos)}</span>
-      <div className={`pc-bar${own ? " seekable" : ""}`} onClick={seek} title={own ? "Seek" : undefined}>
+      <div className={`pc-bar${seekBar.className}`} title={seekBar.title} {...seekBar.bind}>
         <b ref={barRef} style={{ display: "block", width: "100%", height: "100%", transformOrigin: "left", transform: `scaleX(${initialProg.toFixed(4)})` }} />
       </div>
       <span ref={durRef}>{remaining ? `-${formatTime(Math.max(0, durationMs - initialPos))}` : formatTime(durationMs)}</span>
@@ -244,11 +234,7 @@ function CardContent({ layout, ws, settings, lyric, onPopover, onExpand, onSearc
   const artist = track?.artists.join(", ") ?? "Search, or play something in another app";
   const art = track?.artwork ?? null;
 
-  const seek = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (!own || durationMs <= 0) return;
-    const box = e.currentTarget.getBoundingClientRect();
-    command({ type: "seek", ms: ((e.clientX - box.left) / box.width) * durationMs });
-  };
+  const volume = useVolume(ws);
 
   const lyricLine =
     settings.card.lyrics && LYRIC_LAYOUTS.has(layout) && lyric.text ? (
@@ -259,7 +245,7 @@ function CardContent({ layout, ws, settings, lyric, onPopover, onExpand, onSearc
 
   // Nothing playing: no times or bar to show.
   const progressRow = (remaining = false) =>
-    track ? <CardProgressRow ws={ws} own={own} durationMs={durationMs} seek={seek} remaining={remaining} /> : null;
+    track ? <CardProgressRow ws={ws} durationMs={durationMs} remaining={remaining} /> : null;
 
   const control = (c: Control): ReactNode => {
     const button = (icon: IconName, title: string, onClick: (e: React.MouseEvent<HTMLButtonElement>) => void, opts: { disabled?: boolean; on?: boolean; main?: boolean } = {}) => (
@@ -278,7 +264,7 @@ function CardContent({ layout, ws, settings, lyric, onPopover, onExpand, onSearc
     );
     switch (c) {
       case "volume":
-        return button((ws?.volume ?? 80) === 0 ? "volumeOff" : "volume", own ? "Volume" : "Volume is in the app that's playing", (e) => onPopover("volume", e.currentTarget), { disabled: !own });
+        return button(volume.muted || volume.value === 0 ? "volumeOff" : "volume", volume.title, (e) => onPopover("volume", e.currentTarget), { disabled: !volume.enabled });
       case "shuffle":
         return button("shuffle", own ? "Shuffle up next" : "Shuffle is in the app that's playing", () => command({ type: "shuffle" }), { disabled: !own });
       case "prev":

@@ -1,8 +1,9 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import type { WsState } from "../../lib/types";
 import { Icon } from "../icons";
-import { Art, command, formatTime, getWsState, livePosition } from "../shared";
+import { Art, command, formatTime, getWsState } from "../shared";
 import { subscribeFrame } from "../../lib/frame";
+import { useSeekBar } from "../playerControls";
 
 /** A single line that slides sideways now and then, only when it doesn't fit. */
 export function Marquee({ text, className = "" }: { text: string; className?: string }) {
@@ -60,42 +61,37 @@ export const NowPlayingTile = memo(function NowPlayingTile({
 
   const playing = !!ws?.playing;
 
+  // The bar and times follow a drag too, so they're drawn by one function.
+  const drawRef = useRef<() => void>(() => {});
+  const seekBar = useSeekBar(ws, undefined, () => drawRef.current());
+  const { fraction, positionMs } = seekBar;
+  drawRef.current = () => {
+    const dur = getWsState()?.track?.durationMs ?? 0;
+    const pos = positionMs();
+    if (barRef.current && dur > 0) barRef.current.style.transform = `scaleX(${fraction().toFixed(4)})`;
+    if (timeCurRef.current) timeCurRef.current.textContent = formatTime(pos);
+    if (timeDurRef.current) timeDurRef.current.textContent = formatTime(dur);
+  };
+
   // Only drive the progress animation loop while audio is actively playing so idle overlay uses 0% GPU/CPU.
   useEffect(() => {
-    const syncOnce = () => {
-      const state = getWsState();
-      const dur = state?.track?.durationMs ?? 0;
-      const pos = livePosition(state);
-      if (barRef.current && dur > 0) {
-        const p = Math.min(1, pos / dur);
-        barRef.current.style.transform = `scaleX(${p.toFixed(4)})`;
-      }
-      if (timeCurRef.current) timeCurRef.current.textContent = formatTime(pos);
-      if (timeDurRef.current) timeDurRef.current.textContent = formatTime(dur);
-    };
-    syncOnce();
+    drawRef.current();
     if (!playing || durationMs <= 0) return;
 
     const unsubBar = subscribeFrame(() => {
-      const state = getWsState();
-      const dur = state?.track?.durationMs ?? 0;
-      if (barRef.current && dur > 0) {
-        const p = Math.min(1, livePosition(state) / dur);
-        barRef.current.style.transform = `scaleX(${p.toFixed(4)})`;
-      }
-    }, 20);
+      const dur = getWsState()?.track?.durationMs ?? 0;
+      if (barRef.current && dur > 0) barRef.current.style.transform = `scaleX(${fraction().toFixed(4)})`;
+    }, 8);
     const unsubText = subscribeFrame(() => {
-      const state = getWsState();
-      const dur = state?.track?.durationMs ?? 0;
-      const pos = livePosition(state);
-      if (timeCurRef.current) timeCurRef.current.textContent = formatTime(pos);
+      const dur = getWsState()?.track?.durationMs ?? 0;
+      if (timeCurRef.current) timeCurRef.current.textContent = formatTime(positionMs());
       if (timeDurRef.current) timeDurRef.current.textContent = formatTime(dur);
     }, 2);
     return () => {
       unsubBar();
       unsubText();
     };
-  }, [playing, durationMs, ws?.positionMs, ws?.track?.key]);
+  }, [playing, durationMs, ws?.positionMs, ws?.track?.key, fraction, positionMs]);
 
   // The tile's own click does nothing: each part handles its click and keeps it.
   const button = (fn: () => void) => (e: React.MouseEvent) => {
@@ -106,12 +102,6 @@ export const NowPlayingTile = memo(function NowPlayingTile({
     e.stopPropagation();
     const tile = e.currentTarget.closest<HTMLElement>(".dk-tile");
     if (tile) onOpenPlayer(tile);
-  };
-  const seek = (e: React.MouseEvent<HTMLElement>) => {
-    e.stopPropagation();
-    if (!own || durationMs <= 0) return;
-    const box = e.currentTarget.getBoundingClientRect();
-    command({ type: "seek", ms: Math.max(0, Math.min(1, (e.clientX - box.left) / box.width)) * durationMs });
   };
 
   if (!track) {
@@ -129,8 +119,8 @@ export const NowPlayingTile = memo(function NowPlayingTile({
     );
   }
 
-  const initialPos = livePosition(ws);
-  const initialProg = durationMs > 0 ? Math.min(1, initialPos / durationMs) : 0;
+  const initialPos = positionMs();
+  const initialProg = fraction();
 
   return (
     <div className="dk-np">
@@ -144,7 +134,7 @@ export const NowPlayingTile = memo(function NowPlayingTile({
         <span className="dk-np-sub">{track.artists.join(", ")}</span>
         <span className="dk-np-time">
           <span ref={timeCurRef}>{formatTime(initialPos)}</span>
-          <i className={`dk-np-line${own ? " seekable" : ""}`} onClick={seek} title={own ? "Seek" : "Seeking is in the app that's playing"}>
+          <i className={`dk-np-line${seekBar.className}`} title={seekBar.title} {...seekBar.bind}>
             <b ref={barRef} style={{ display: "block", width: "100%", height: "100%", transformOrigin: "left", transform: `scaleX(${initialProg.toFixed(4)})` }} />
           </i>
           <span ref={timeDurRef}>{formatTime(durationMs)}</span>

@@ -1,0 +1,80 @@
+/* Motion lyric styles (Cascade, Tape, Orbit, Slam, Mixed). All motion is written per frame
+   from JS (MotionStage.tsx); nothing here animates. Transparent: no panels or backgrounds. */
+
+.lt-stage {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  contain: strict;
+}
+
+.lt-defs {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+}
+
+/* Slam's camera: canvas space, transformed as a whole. */
+.lt-cam {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  transform-origin: 0 0;
+}
+
+.lt-n {
+  position: absolute;
+  left: 0;
+  top: 0;
+  margin: 0;
+  box-sizing: border-box;
+  white-space: pre;
+  transform-origin: 50% 50%;
+  font-kerning: normal;
+  font-synthesis: none;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* ---------- debug view (?lyricsDebug=1) ---------- */
+
+.lt-debug {
+  position: fixed;
+  left: 50%;
+  bottom: 16px;
+  z-index: 1000;
+  transform: translateX(-50%);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  max-width: calc(100vw - 32px);
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(12, 12, 16, 0.88);
+  color: #eee;
+  font: 500 12px/1.2 Inter, system-ui, sans-serif;
+  pointer-events: auto;
+  user-select: none;
+}
+.lt-debug button,
+.lt-debug select {
+  font: inherit;
+  color: inherit;
+  background: #26262e;
+  border: 1px solid #3a3a46;
+  border-radius: 6px;
+  padding: 4px 8px;
+  cursor: pointer;
+}
+.lt-debug button.on { background: #4a3520; border-color: #b8742c; }
+.lt-debug .lt-time {
+  min-width: 15em;
+  font-variant-numeric: tabular-nums;
+  font-family: ui-monospace, Consolas, monospace;
+}
+.lt-debug .lt-sep { width: 1px; height: 18px; background: #3a3a46; }
+.lt-debug input[type="range"] { width: 160px; }

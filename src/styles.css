@@ -13,12 +13,20 @@
 
 * { box-sizing: border-box; }
 
+/* The screen is covered by a maximised or fullscreen window (lib/frame.ts): every CSS
+   animation holds still until it's seen again, like the frame loop. */
+.ws-covered *,
+.ws-covered *::before,
+.ws-covered *::after { animation-play-state: paused !important; }
+
 html, body, #root {
   margin: 0;
   width: 100%;
   height: 100%;
   overflow: hidden;
-  background: #07070b;
+  /* Opaque black: nothing behind the wallpaper's content is ever see-through.
+     (The overlay and the mini player override this with transparent.) */
+  background: #000;
   color: var(--ink);
   font-family: Inter, "Segoe UI", system-ui, sans-serif;
   user-select: none;
@@ -65,20 +73,25 @@ html, body, #root {
 }
 .video-layer.on { opacity: 1; }
 
-/* The YouTube iframe, sized like object-fit: cover for 16:9, then pushed further
-   (20%) so YouTube's edges, title bar, branding and bottom pill fall off the screen. */
+/* The YouTube iframe, sized like object-fit: cover for 16:9, then 20% bigger so YouTube's
+   edges, title bar, branding and bottom pill fall off the screen. It's laid out at that
+   size (not scaled with a transform): YouTube picks its quality from the player's size,
+   and the compositor doesn't stretch every frame. */
 .video-host,
 .video-host iframe {
   position: absolute;
   top: 50%;
   left: 50%;
-  width: max(100vw, 177.78vh);
-  height: max(100vh, 56.25vw);
-  transform: translate(-50%, -50%) scale(1.2);
+  width: calc(1.2 * max(100vw, 177.78vh));
+  height: calc(1.2 * max(100vh, 56.25vw));
+  transform: translate(-50%, -50%);
   border: 0;
   pointer-events: none;
 }
 .video-host iframe { transform: none; top: 0; left: 0; width: 100%; height: 100%; }
+/* While the video isn't shown (Settings > Video off, songs without a video, a lyrics-only
+   screen), the player shrinks so YouTube streams and decodes its smallest version. */
+.video-host.hidden { width: 256px; height: 144px; }
 
 .video-shade {
   position: absolute;
@@ -97,11 +110,11 @@ html, body, #root {
 @keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
 
 /* ---------- Clock ---------- */
-/* Tall and narrow: about 24% of the screen height, about 10% of its width. */
-
+/* In the content area (the screen above the taskbar and the desktop icon band, --content-h):
+   centred, top at 0.06 of its height, about 0.20 of it tall with the date. Tall is narrow. */
 .clock {
   position: absolute;
-  top: 7vh;
+  top: calc(0.06 * var(--content-h, 100vh));
   left: 50%;
   transform: translateX(-50%);
   display: flex;
@@ -121,7 +134,7 @@ html, body, #root {
 .clock-time {
   font-family: var(--clock-font);
   font-weight: var(--clock-weight);
-  font-size: calc(30vh * var(--clock-size, 1));
+  font-size: calc(0.22 * var(--content-h, 100vh) * var(--clock-size, 1));
   line-height: 0.8;
   letter-spacing: -0.02em;
   color: color-mix(in srgb, var(--c1) 85%, white);
@@ -133,18 +146,17 @@ html, body, #root {
 /* Faces that are already narrow need less squeezing. */
 .clock-antonio .clock-time { transform: scaleX(0.5); }
 .clock-shoulders .clock-time { transform: scaleX(0.7); }
-.clock-playfair .clock-time { transform: scaleX(0.68); font-size: calc(26vh * var(--clock-size, 1)); }
+.clock-playfair .clock-time { transform: scaleX(0.68); font-size: calc(0.2 * var(--content-h, 100vh) * var(--clock-size, 1)); }
 .clock-anton .clock-time { transform: scaleX(0.6); }
 .clock-colon { margin: 0 -0.02em; }
 
-/* Compact (pairs with Roll): about a tenth of the screen tall, light and not
-   squeezed, white at 75%, the date in a small line just above. */
-.clock-compact { top: 9vh; }
-.clock-compact .clock-date { margin-bottom: 1.3vh; }
+/* Compact (pairs with Roll): light and not squeezed, white at 75%, the date in a small line
+   just above. */
+.clock-compact .clock-date { margin-bottom: calc(0.015 * var(--content-h, 100vh)); }
 .clock-compact .clock-time {
   font-family: Inter, sans-serif;
   font-weight: 300;
-  font-size: calc(10vh * var(--clock-size, 1));
+  font-size: calc(0.15 * var(--content-h, 100vh) * var(--clock-size, 1));
   line-height: 1;
   letter-spacing: -0.01em;
   color: rgba(255, 255, 255, 0.75);
@@ -196,7 +208,9 @@ html, body, #root {
 
 .lyrics-note {
   position: absolute;
-  top: 50vh;
+  /* Where the lyrics go: 0.45 of the content area, above the desktop icon band. */
+  top: calc(0.45 * var(--content-h, 100vh));
+  transform: translateY(-50%);
   width: 100%;
   margin: 0;
   text-align: center;
@@ -317,6 +331,12 @@ html, body, #root {
 @media (prefers-reduced-motion: reduce) {
   .backdrop-art { animation: none; }
 }
+
+/* ---------- Under the overlay's glass (see lib/glass.tsx) ---------- */
+
+.glass-patches { position: absolute; inset: 0; z-index: 50; pointer-events: none; }
+/* Frost under the overlay's glass: pre-blurred art (lib/glass.tsx), or dark glass without art. */
+.glass-patches i { position: absolute; background-color: rgba(14, 14, 18, 0.55); background-repeat: no-repeat; }
 
 /* ---------- GPU glow ---------- */
 

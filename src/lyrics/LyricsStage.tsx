@@ -1,20 +1,22 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import type { LyricStyle } from "../lib/settings";
 import { currentLineIndex } from "../lib/lrc";
-import { wordsSung, type TimedLine } from "../lib/wordTiming";
+import { wordsSung, type TimedLine } from "../lib/syllableTiming";
 import { iconGoesFirst, wordIcon, WORD_ICON_PATHS, type WordIconId } from "./wordIcons";
 import { beat } from "../lib/beat";
 import { subscribeFrame } from "../lib/frame";
 import { emojiFor } from "./emoji";
-import { Cascade, Slam, Tape } from "./motionStyles";
-import { Orbit } from "./OrbitStyle";
+import { MotionStage, isMotionStyle, type MotionMode, type MotionOptions } from "./transitions";
+import { Depth } from "./depth";
+import type { LineLike } from "./depth/words";
 import "./lyrics.css";
 
 /**
- * Draws synced lyrics in one of eleven styles. Every style gets the same
- * things: the lines (with estimated word times), which line is being sung,
- * how many of its words have been sung so far, and the song clock (for styles
- * that time things between words, like Roll).
+ * Draws synced lyrics. The classic styles below get the lines (with estimated
+ * word times), which line is being sung, how many of its words have been sung
+ * so far, and the song clock (for styles that time things between words, like
+ * Roll). Cascade, Tape, Orbit, Slam and Mixed are time-driven and drawn by
+ * MotionStage (./transitions).
  */
 
 export interface StyleProps {
@@ -489,7 +491,24 @@ function Roll({ lines, timeMs, playing = true, syncSeq = 0 }: StyleProps) {
   );
 }
 
-const STYLES: Record<LyricStyle, (p: StyleProps) => React.ReactElement> = {
+/**
+ * Depth (src/lyrics/depth) reads line starts from time/start/startMs and word starts from
+ * time/start; our lines carry timeMs and words with startMs. Passing our own words keeps its
+ * word count the same as the "sung" count it gets.
+ */
+function toDepthLines(lines: TimedLine[]): LineLike[] {
+  return lines.map((l) => ({ text: l.text, startMs: l.timeMs, words: l.words.map((w) => ({ text: w.text, start: w.startMs })) }));
+}
+
+function DepthStyle({ lines, index, sung }: StyleProps) {
+  const adapted = useMemo(() => toDepthLines(lines), [lines]);
+  return <Depth lines={adapted} index={index} sung={sung} />;
+}
+
+// The globe (src/lyrics/globe) is drawn by the wallpaper itself: it needs the song, not these lines.
+type ClassicStyle = Exclude<LyricStyle, MotionMode | "globe">;
+
+const STYLES: Record<ClassicStyle, (p: StyleProps) => React.ReactElement> = {
   stack: Stack,
   drop: Drop,
   scrawl: Scrawl,
@@ -501,29 +520,36 @@ const STYLES: Record<LyricStyle, (p: StyleProps) => React.ReactElement> = {
   chat: Chat,
   icons: Icons,
   roll: Roll,
-  orbit: Orbit,
-  tape: Tape,
-  cascade: Cascade,
-  slam: Slam,
+  depth: DepthStyle,
 };
 
-/** Watches the song time and re-renders only when the line or the sung word changes. */
-export function LyricsStage({
-  lines,
-  style,
-  timeMs,
-  playing = true,
-  syncSeq = 0,
-  className = "",
-}: {
+const DEFAULT_MOTION: MotionOptions = { size: 1, orbitLook: "flat", albumColours: false, accent: "#ff3d14", secondary: "#e6c02c" };
+
+interface StageProps {
   lines: TimedLine[];
-  style: LyricStyle;
+  style: Exclude<LyricStyle, "globe">;
   /** Song time for the lyrics (offset and reading lead already applied). */
   timeMs: () => number;
   playing?: boolean;
   syncSeq?: number;
   className?: string;
-}) {
+  /** Text size, Orbit look and colours for the motion styles. */
+  motion?: MotionOptions;
+}
+
+export function LyricsStage({ motion = DEFAULT_MOTION, ...props }: StageProps) {
+  if (isMotionStyle(props.style)) {
+    return (
+      <div className={`lyrics-stage ${props.className ?? ""}`}>
+        <MotionStage lines={props.lines} mode={props.style} timeMs={props.timeMs} options={motion} />
+      </div>
+    );
+  }
+  return <ClassicStage {...props} style={props.style} />;
+}
+
+/** Watches the song time and re-renders only when the line or the sung word changes. */
+function ClassicStage({ lines, style, timeMs, playing = true, syncSeq = 0, className = "" }: Omit<StageProps, "style" | "motion"> & { style: ClassicStyle }) {
   const [pos, setPos] = useState({ index: -1, sung: 0 });
   const stageRef = useRef<HTMLDivElement>(null);
 
@@ -590,7 +616,8 @@ export function LyricsStage({
   if (pos.index < 0 && style !== "roll") return null;
   const Style = STYLES[style] ?? Stack;
   return (
-    <div ref={stageRef} className={`lyrics-stage ${className}`} aria-live="polite">
+    // Depth draws on the whole screen (the passed word flies off the bottom edge).
+    <div ref={stageRef} className={`lyrics-stage${style === "depth" ? " lyrics-stage-full" : ""} ${className}`} aria-live="polite">
       <Style lines={lines} index={pos.index} sung={pos.sung} timeMs={timeMs} playing={playing} syncSeq={syncSeq} />
     </div>
   );

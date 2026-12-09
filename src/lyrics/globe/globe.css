@@ -1,0 +1,63 @@
+/* The lyric globe on the wallpaper (GlobeStage.tsx). The ball itself: src/components/LyricGlobe.css. */
+
+/* The same box as the other styles: the content area above the desktop shelf, 0.9 of it tall. */
+.globe-stage {
+  position: absolute;
+  inset: 0;
+  bottom: auto;
+  height: calc(0.9 * var(--content-h, 100vh));
+  pointer-events: none;
+}
+
+/* Three layers, so the moves never fight: a song arriving and leaving, resting between
+   the singing, and dipping out over a seek. All scale round the ball's centre (top: 54%). */
+.globe-song,
+.globe-rest,
+.globe-dip {
+  position: absolute;
+  inset: 0;
+  transform-origin: 50% 54%;
+}
+
+/* A new song's ball rises out of a blur; the last one dissolves towards you. */
+.globe-song { animation: globe-in 1100ms cubic-bezier(0.16, 1, 0.3, 1) backwards; }
+.globe-song.leaving { animation: globe-out 750ms cubic-bezier(0.55, 0, 0.75, 0.3) forwards; }
+
+@keyframes globe-in {
+  from { opacity: 0; transform: translateY(5%) scale(0.82); filter: blur(12px); }
+  60% { filter: blur(0); }
+  to { opacity: 1; transform: none; filter: none; }
+}
+
+@keyframes globe-out {
+  from { opacity: 1; transform: none; filter: none; }
+  to { opacity: 0; transform: translateY(-3%) scale(1.12); filter: blur(14px); }
+}
+
+/* Between the singing the ball settles back slowly; it swells forward, a touch past and
+   back, as the singing starts again. (The transition used is the one of the state being entered.) */
+.globe-rest {
+  transition:
+    transform 700ms cubic-bezier(0.34, 1.45, 0.64, 1),
+    opacity 500ms ease-out;
+}
+.globe-rest[data-rest="1"] {
+  opacity: 0.55;
+  transform: translateY(1.5%) scale(0.93);
+  transition:
+    transform 1800ms cubic-bezier(0.45, 0, 0.25, 1),
+    opacity 1800ms ease-in-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .globe-song { animation: globe-fade-in 400ms ease-out backwards; }
+  .globe-song.leaving { animation: globe-fade-out 400ms ease-in forwards; }
+  .globe-rest,
+  .globe-rest[data-rest="1"] {
+    transform: none;
+    transition: opacity 600ms ease-in-out;
+  }
+}
+
+@keyframes globe-fade-in { from { opacity: 0; } }
+@keyframes globe-fade-out { to { opacity: 0; } }

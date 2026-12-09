@@ -15,10 +15,13 @@ export const LYRIC_STYLES = [
   { id: "chat", label: "Chat", hint: "Lines as messages" },
   { id: "icons", label: "Icons", hint: "Words with little pictures" },
   { id: "roll", label: "Roll", hint: "One big word at a time, rolling up" },
-  { id: "orbit", label: "Orbit", hint: "3D rotating sphere, word Z-tumbles & spinning orb" },
-  { id: "tape", label: "Tape", hint: "Mixed-size word stacks with highlight tape" },
-  { id: "cascade", label: "Cascade", hint: "Words rise in a queue; choruses become posters" },
-  { id: "slam", label: "Slam", hint: "One giant word at a time, colour flips" },
+  { id: "orbit", label: "Orbit", hint: "A drum of words that turns one notch per word" },
+  { id: "tape", label: "Tape", hint: "Each word on a tilted strip of orange tape" },
+  { id: "cascade", label: "Cascade", hint: "The line stacks up, the sung word biggest at the bottom" },
+  { id: "slam", label: "Slam", hint: "A camera glides over a canvas of words" },
+  { id: "mixed", label: "Mixed", hint: "Cascade, Tape, Orbit or Slam, picked line by line" },
+  { id: "depth", label: "Depth", hint: "Fly through the words, one at a time" },
+  { id: "globe", label: "Globe", hint: "The song wrapped round a glass ball that turns word by word" },
 ] as const;
 
 export type LyricStyle = (typeof LYRIC_STYLES)[number]["id"];
@@ -78,6 +81,12 @@ export interface Settings {
     secondary: string;
     /** Picking Roll the first time switched the clock to compact (only ever done once). */
     rollClockApplied: boolean;
+    /** Orbit (and Orbit lines in Mixed): "flat", or "deep" with the previous word tipped back. */
+    orbitLook: "flat" | "deep";
+    /** Cascade, Tape, Orbit, Slam and Mixed: album accent for red and album secondary for gold. */
+    albumColours: boolean;
+    /** The style used before Globe, for the tray's "Lyric style" item to go back to. */
+    previousStyle: LyricStyle;
   };
   clock: {
     visible: boolean;
@@ -109,13 +118,28 @@ export interface Settings {
     tilt: boolean;
     listCollapsed: boolean;
     /** "dock": the Dock of tiles. "bar": the v0.3 player bar. */
+    /** "bar": the player bar (video) layout, the default. "dock": the Dock of tiles. */
     bottom: "dock" | "bar";
   };
   general: {
-    /** "dock": hidden from the desktop, shown in the Dock's Desktop tile. "desktop": left on the desktop. */
-    desktopIcons: "dock" | "desktop";
+    /**
+     * "shelf": Wallsong's desktop shelf along the bottom, Windows' icons hidden (default).
+     * "desktop": Windows' own icons in your layout. "dock": hidden (in the Dock's Desktop tile).
+     */
+    desktopIcons: "shelf" | "desktop" | "dock";
     /** "auto": download & install on startup; "notify": download & prompt; "off": manual only. */
     autoUpdate: "auto" | "notify" | "off";
+    /** Writes %LOCALAPPDATA%\Wallsong\desktop.log (how the wallpaper sits on the desktop). */
+    desktopDebugLog: boolean;
+  };
+  /** The desktop shelf. Items are named by their parsing name (full path, or ::{CLSID}). */
+  shelf: {
+    /** Pinned items in order (at most 8). null until you pin or unpin something: then the 8 most-opened, topped up with apps A–Z. */
+    pinned: string[] | null;
+    /** How often each item was opened from the shelf. */
+    opens: Record<string, number>;
+    /** Items you moved to another stack: the stack's name. */
+    stacks: Record<string, string>;
   };
   dock: {
     /** Folded down to just the song (the chevron). */
@@ -147,7 +171,7 @@ export const DEFAULT_SETTINGS: Settings = {
   source: "auto",
   lyrics: {
     visible: true,
-    style: "stack",
+    style: "globe",
     font: "nunito",
     size: 1,
     colorMode: "auto",
@@ -155,6 +179,9 @@ export const DEFAULT_SETTINGS: Settings = {
     highlight: "#ff9a3d",
     secondary: "#c9c9d6",
     rollClockApplied: false,
+    orbitLook: "flat",
+    albumColours: false,
+    previousStyle: "stack",
   },
   clock: { visible: true, layout: "tall", font: "antonio", size: 1, hours: "12", showDate: true },
   glow: {
@@ -173,8 +200,9 @@ export const DEFAULT_SETTINGS: Settings = {
   displays: {},
   controlsDisplay: null,
   keepAwake: true,
-  controls: { tilt: true, listCollapsed: false, bottom: "dock" },
-  general: { desktopIcons: "dock", autoUpdate: "auto" },
+  controls: { tilt: true, listCollapsed: false, bottom: "bar" },
+  general: { desktopIcons: "shelf", autoUpdate: "auto", desktopDebugLog: false },
+  shelf: { pinned: null, opens: {}, stacks: {} },
   dock: {
     folded: false,
     items: DEFAULT_DOCK_ITEMS,
@@ -187,6 +215,15 @@ export const DEFAULT_SETTINGS: Settings = {
   card: { open: false, layout: "fullCover", x: null, y: null, tilt: true, onTop: false, lyrics: true },
   liked: [],
 };
+
+/**
+ * The tray's "Lyric style" item: Globe, or back from Globe to the style used before it
+ * (the classic line view, Stack, if there wasn't one).
+ */
+export function lyricStyleToggle(lyrics: Settings["lyrics"]): SettingsPatch {
+  if (lyrics.style !== "globe") return { lyrics: { style: "globe", previousStyle: lyrics.style } };
+  return { lyrics: { style: lyrics.previousStyle !== "globe" ? lyrics.previousStyle : "stack" } };
+}
 
 type Plain = Record<string, unknown>;
 

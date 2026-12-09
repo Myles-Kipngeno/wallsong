@@ -40,5 +40,10 @@ fn guard_icons(pid: Option<u32>) {
             let _ = CloseHandle(handle);
         }
     }
+    wallsong_lib::guard_debug_log();
     let _ = wallsong_lib::desktop::set_desktop_icons_visible(true);
+    // And the Windows wallpaper that Wallsong had made black, if it didn't put it back itself.
+    wallsong_lib::wallpaper_backup::restore_after_exit(pid);
+    // And your desktop icon layout, from the backup Wallsong saved.
+    wallsong_lib::icon_layout::restore_after_exit(pid);
 }

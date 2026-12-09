@@ -252,6 +252,13 @@ html[data-view="overlay"] #root {
 .pop-timing { right: 16%; width: 280px; }
 .pop-volume { right: 0; min-width: 0; display: flex; align-items: center; gap: 1vh; padding: 1.2vh 1.4vh; }
 .pop-volume input { width: 140px; accent-color: #fff; }
+.pop-volume span { min-width: 2.2em; text-align: right; font-variant-numeric: tabular-nums; }
+.pop-mute { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; color: inherit; opacity: 0.85; }
+.pop-mute:hover:not(:disabled) { opacity: 1; background: rgba(255, 255, 255, 0.1); }
+
+/* Seek bars (player bar, Dock, floating player): drag to seek; read-only bars say why on hover. */
+.seekable { touch-action: none; }
+.readonly { cursor: default; }
 .pop-more { right: 28%; }
 
 .pop-title { margin: 0.6vh 0.8vh 0.4vh; font-size: 0.82em; font-weight: 600; letter-spacing: 0.04em; color: var(--muted); }
@@ -620,6 +627,10 @@ p.empty { margin: 0; padding: 4vh 2vh; text-align: center; color: var(--muted); 
   text-align: center;
 }
 .tp b { display: block; font-weight: 400; }
+/* Depth's live tile: a window-sized frame scaled into the tile (see DepthPreview). */
+.tp-depth-frame { position: absolute; left: 0; top: 0; width: 100vw; height: 100vh; transform-origin: 0 0; pointer-events: none; }
+/* Globe's live tile: a fixed 400x250 frame scaled into the tile (see GlobePreview). */
+.tp-globe-frame { position: absolute; left: 0; top: 0; transform-origin: 0 0; pointer-events: none; line-height: normal; }
 .tp-stack b { font-family: Nunito, sans-serif; font-weight: 800; font-size: 0.95em; }
 .tp-drop b { font-family: "Barlow Condensed", sans-serif; font-weight: 800; font-size: 1.05em; text-transform: lowercase; }
 .tp-scrawl b { font-family: "Permanent Marker", cursive; transform: rotate(-6deg); color: #fff; text-shadow: 2px 2px 0 #c2185b; }
@@ -644,36 +655,6 @@ p.empty { margin: 0; padding: 4vh 2vh; text-align: center; color: var(--muted); 
 .tp-roll .rn { font-size: 0.55em; padding: 0 0.12em; border-radius: 0.12em; background: #ffb347; color: #0d0d10; -webkit-mask-image: linear-gradient(to bottom, #000 55%, transparent); mask-image: linear-gradient(to bottom, #000 55%, transparent); }
 .tp-icons b { font-family: Nunito, sans-serif; font-weight: 900; font-size: 0.9em; }
 .tp-icons b.u { text-decoration: underline; text-decoration-color: #ff9a3d; }
-.tp-tape { gap: 0.1em; }
-.tp-tape b { font-family: Nunito, sans-serif; font-weight: 900; }
-.tp-tape .s { font-size: 0.6em; color: #fce694; }
-.tp-tape .x { position: relative; font-size: 1.6em; color: #ff3b1d; isolation: isolate; }
-.tp-tape .x::before { content: ""; position: absolute; z-index: -1; inset: 0.14em -0.16em 0.04em; background: #f6b94d; transform: rotate(-5deg); }
-.tp-cascade { align-items: flex-start; padding-left: 22%; gap: 0.12em; }
-.tp-cascade b { font-family: Inter, sans-serif; font-weight: 700; font-size: 0.75em; color: #fce7a2; }
-.tp-cascade .o2 { opacity: 0.6; transform: translateX(0.6em) rotate(2deg) scale(0.85); }
-.tp-cascade .o1 { transform: translateX(0.2em) rotate(-2deg) scale(0.9); }
-.tp-cascade .box { padding: 0 0.2em; border-radius: 0.1em; background: #ff3b1d; color: #fff1c1; }
-.tp-cascade .n { font-size: 0.95em; color: #ff3314; transform: translateX(0.9em); }
-.tp-slam { background: radial-gradient(ellipse 60% 55% at 50% 50%, rgba(56, 189, 248, 0.38), transparent 72%), #0a0a0c; }
-.tp-slam b { font-family: "Archivo Black", sans-serif; font-size: 2.6em; letter-spacing: -0.045em; color: #38bdf8; line-height: 1; }
-.tp-orbit { background: radial-gradient(circle at 50% 50%, rgba(192, 34, 22, 0.35), #09090d 72%); }
-.tp-orbit .orb {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  width: 68%;
-  aspect-ratio: 1;
-  border-radius: 50%;
-  box-shadow: inset 2px 1px 0 rgba(255, 255, 255, 0.65), 1px 2px 0 rgba(255, 255, 255, 0.35);
-  line-height: 0.9;
-}
-.tp-orbit b { font-family: "Archivo Black", sans-serif; }
-.tp-orbit .o1 { font-size: 0.52em; color: #f5f3ec; }
-.tp-orbit .o2 { font-size: 1.05em; color: #e62b1a; transform: rotate(-7deg); }
-.tp-orbit .o3 { font-size: 0.48em; color: #f27d72; opacity: 0.8; }
 
 .set-buttons { display: flex; gap: 1vh; margin: 1vh 0 0.4vh; }
 .city-input {

@@ -3,34 +3,52 @@ import { connectDemo, connectNative, inTauri, type NativeHandlers } from "../lib
 import { call, on, send } from "../lib/bus";
 import { beat } from "../lib/beat";
 import { setFramePaused, subscribeFrame } from "../lib/frame";
-import { currentLineIndex, parseLrc } from "../lib/lrc";
+import { currentLineIndex, parseLrc, stripWordStamps } from "../lib/lrc";
 import { usePalette } from "../lib/palette";
 import { LYRIC_FONTS, fontById } from "../lib/fonts";
-import { useSettings, type DisplayRole, type Settings } from "../lib/settings";
-import { timeWords, type TimedLine } from "../lib/wordTiming";
-import type { LyricLineNow, Lyrics, NowTrack, Position, TrackInfo, WsCmd, WsState } from "../lib/types";
+import { LYRIC_STYLES, lyricStyleToggle, saveSettings, useSettings, type DisplayRole, type LyricStyle, type Settings } from "../lib/settings";
+import { timeWords, type TimedLine } from "../lib/syllableTiming";
+import type { LyricLine, LyricLineNow, Lyrics, NowTrack, Position, TrackInfo, WsCmd, WsState } from "../lib/types";
 import { Clock } from "../components/Clock";
 import { GlowCanvas } from "../components/GlowCanvas";
 import { Backdrop } from "../components/Backdrop";
 import { LyricsStage } from "../lyrics/LyricsStage";
+import { GlobeStage } from "../lyrics/globe/GlobeStage";
+import { DEBUG_CLEAN, LYRICS_DEBUG, LyricsDebug, type MotionOptions } from "../lyrics/transitions";
+import { setDesktopDebug } from "../lib/desktopDebug";
+import { contentHeight } from "../lib/shelfLayout";
+import { GlassPatches } from "../lib/glass";
 import { Controller } from "./controller";
 import { YtPlayer } from "./ytPlayer";
 
 /** Show each word this many ms early: reading takes a moment. */
 const LYRIC_LEAD_MS = 150;
+const NO_LINES: TimedLine[] = [];
 
 type LyricsState =
   | { kind: "loading" }
-  | { kind: "synced"; lines: TimedLine[] }
+  /** `lines` for the line styles (clean text); `raw` keeps enhanced word stamps for the globe. */
+  | { kind: "synced"; lines: TimedLine[]; raw: LyricLine[] }
   | { kind: "plain" }
   | { kind: "instrumental" }
   | { kind: "none" };
 
 function lyricsState(l: Lyrics): LyricsState {
   if (l.instrumental) return { kind: "instrumental" };
-  if (l.synced) return { kind: "synced", lines: timeWords(parseLrc(l.synced)) };
+  if (l.synced) {
+    const raw = parseLrc(l.synced);
+    return { kind: "synced", lines: timeWords(stripWordStamps(raw)), raw };
+  }
   return l.plain ? { kind: "plain" } : { kind: "none" };
 }
+
+/** Browser demo (`npm run dev`): ?style=globe, ?style=rise (the classic line view) or any style's id. */
+const URL_STYLE: LyricStyle | null = (() => {
+  if (inTauri || typeof location === "undefined") return null;
+  const asked = new URLSearchParams(location.search).get("style");
+  if (asked === "rise") return "stack";
+  return LYRIC_STYLES.find((s) => s.id === asked)?.id ?? null;
+})();
 
 /** Bass level and kick flash for JS beat object and the glow. */
 function useBeatLoop() {
@@ -82,6 +100,7 @@ function Scene({
   playing,
   syncSeq,
   audioError,
+  glass = false,
 }: {
   settings: Settings;
   role: DisplayRole;
@@ -93,10 +112,13 @@ function Scene({
   playing: boolean;
   syncSeq: number;
   audioError: string | null;
+  /** Blur under the overlay's glass pieces (the screen the overlay is on). */
+  glass?: boolean;
 }) {
   const palette = usePalette(track?.artwork);
   const [c1, c2, c3] = palette;
   const ly = settings.lyrics;
+  const lyricStyle = URL_STYLE ?? ly.style;
   const font = fontById(LYRIC_FONTS, ly.font);
   const auto = ly.colorMode === "auto";
   const style = {
@@ -110,29 +132,56 @@ function Scene({
     "--ly-hi": auto ? `color-mix(in srgb, ${c1} 75%, white)` : ly.highlight,
     "--ly-sec": auto ? "rgba(255,255,255,0.85)" : ly.secondary,
     "--video-dim": settings.video.dim,
+    // The content area ends above the desktop shelf: the clock and lyrics are placed in it.
+    "--content-h": `${contentHeight(settings)}px`,
   } as React.CSSProperties;
 
   const withVideo = role !== "lyrics" && showVideo;
   const withWords = role !== "video";
+  // A hidden player still streams and decodes its video: shrink it so YouTube drops to its smallest version.
+  useEffect(() => {
+    videoHost.current?.classList.toggle("hidden", !withVideo);
+  }, [withVideo, videoHost]);
+  // Cascade, Tape, Orbit, Slam and Mixed: text size, Orbit look and (optionally) album colours.
+  const motion = useMemo<MotionOptions>(
+    () => ({ size: ly.size, orbitLook: ly.orbitLook, albumColours: ly.albumColours, accent: c1, secondary: c2 }),
+    [ly.size, ly.orbitLook, ly.albumColours, c1, c2],
+  );
+  // ?lyricsDebug=1&clean=1: only the lyrics, on black (for frame captures).
+  const clean = DEBUG_CLEAN;
+  // Settings > General > Desktop debug log: the page reports visibility, frame gaps and the player.
+  const desktopDebug = settings.general.desktopDebugLog;
+  useEffect(() => setDesktopDebug(desktopDebug, videoHost.current), [desktopDebug, videoHost]);
 
   return (
-    <main className="stage" style={style}>
-      <Backdrop artwork={withVideo ? null : (track?.artwork ?? null)} />
-      <div className={`video-layer${withVideo ? " on" : ""}`} aria-hidden="true">
+    <main className="stage" style={clean ? { ...style, background: "#000" } : style}>
+      {/* The base layer, always drawn under the video: the blurred album art, or black. */}
+      {!clean && <Backdrop artwork={track?.artwork ?? null} />}
+      <div className={`video-layer${withVideo && !clean ? " on" : ""}`} aria-hidden="true">
         <div ref={videoHost} className="video-host" />
         <div className="video-shade" />
       </div>
-      {withWords && settings.clock.visible && <Clock settings={settings.clock} />}
-      {withWords && ly.visible && (
+      {/* Drawn before the clock, so the clock sits over the globe's top edge. */}
+      {withWords && ly.visible && !LYRICS_DEBUG && lyricStyle === "globe" && (
+        <GlobeStage lines={lyrics.kind === "synced" ? lyrics.raw : null} track={track} timeMs={timeMs} playing={playing} size={ly.size} />
+      )}
+      {withWords && settings.clock.visible && !clean && <Clock settings={settings.clock} />}
+      {withWords && ly.visible && LYRICS_DEBUG && (
+        <LyricsDebug songLines={lyrics.kind === "synced" ? lyrics.lines : NO_LINES} songTimeMs={timeMs} style={ly.style} options={motion} />
+      )}
+      {withWords && ly.visible && !LYRICS_DEBUG && (
         <>
-          {lyrics.kind === "synced" && <LyricsStage lines={lyrics.lines} style={ly.style} timeMs={timeMs} playing={playing} syncSeq={syncSeq} />}
+          {lyrics.kind === "synced" && lyricStyle !== "globe" && (
+            <LyricsStage lines={lyrics.lines} style={lyricStyle} timeMs={timeMs} playing={playing} syncSeq={syncSeq} motion={motion} />
+          )}
           {lyrics.kind === "instrumental" && <p className="lyrics-note">♪</p>}
           {track && lyrics.kind === "none" && <p className="lyrics-note small">No lyrics for this song</p>}
           {track && lyrics.kind === "plain" && <p className="lyrics-note small">Only unsynced lyrics found</p>}
         </>
       )}
-      {settings.glow.visible && <GlowCanvas settings={settings.glow} palette={palette} playing={playing} />}
+      {settings.glow.visible && !clean && <GlowCanvas settings={settings.glow} palette={palette} playing={playing} />}
       {audioError && <p className="status">Glow can't hear the music: {audioError}</p>}
+      {glass && !clean && <GlassPatches artwork={track?.artwork ?? null} />}
     </main>
   );
 }
@@ -172,7 +221,10 @@ export function Wallpaper() {
     controller.current = c;
 
     const sync = () => {
-      setShowVideo(c.mode === "wallsong" && c.visual === "video");
+      // Between songs (the next one's picture not decided yet) the video stays up: the player
+      // keeps the old frame until the new video has painted, then crossfades.
+      const betweenSongs = c.mode === "wallsong" && c.visual === null;
+      setShowVideo((was) => (c.mode === "wallsong" && c.visual === "video") || (betweenSongs && was));
       setTrack(c.track);
       setPlaying(c.isPlaying());
       setSyncSeq(c.syncRevision());
@@ -231,6 +283,21 @@ export function Wallpaper() {
     controller.current?.setWallsongOnly(settings.source === "wallsong");
   }, [settings.source]);
 
+  // The tray's "Lyric style" item (sent to this window only, so it switches once, not per screen).
+  const lyricsNow = useRef(settings.lyrics);
+  useEffect(() => {
+    lyricsNow.current = settings.lyrics;
+  }, [settings.lyrics]);
+  useEffect(() => {
+    let off: (() => void) | undefined;
+    let disposed = false;
+    on("lyric-style-toggle", () => void saveSettings(lyricStyleToggle(lyricsNow.current))).then((u) => (disposed ? u() : (off = u)));
+    return () => {
+      disposed = true;
+      off?.();
+    };
+  }, []);
+
   const timeMs = useCallback(() => {
     const c = controller.current;
     return c ? c.positionMs() + c.offsetMs() + LYRIC_LEAD_MS : 0;
@@ -251,6 +318,7 @@ export function Wallpaper() {
       playing={playing}
       syncSeq={syncSeq}
       audioError={audioError}
+      glass
     />
   );
 }

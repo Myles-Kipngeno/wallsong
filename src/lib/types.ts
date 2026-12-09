@@ -15,6 +15,8 @@ export interface Position {
   positionMs: number;
   playing: boolean;
   sampledAtMs: number;
+  /** The app takes a new position from Wallsong (Windows' media controls, or a connected Spotify). */
+  canSeek?: boolean;
 }
 
 export interface Lyrics {
@@ -131,6 +133,10 @@ export interface WsState {
   /** Bumped when a new song starts, for the "now starting" card. */
   startedAt: number;
   notice: string | null;
+  /** The progress bar can move the song (Wallsong's own songs, or an app that allows it). */
+  canSeek: boolean;
+  /** Windows' app id of the app being followed ("Spotify.exe", "Brave"...), null for Wallsong's own songs. */
+  source: string | null;
 }
 
 /** Sent by the controls to the wallpaper window. */
@@ -143,6 +149,8 @@ export type WsCmd =
   | { type: "next" }
   | { type: "previous" }
   | { type: "seek"; ms: number }
+  /** A short message on the wallpaper (also sent by the Rust side, e.g. after Spotify sign-in). */
+  | { type: "notice"; text: string }
   | { type: "volume"; value: number }
   | { type: "nudge"; deltaMs: number }
   | { type: "pickVideo"; index: number }
@@ -150,6 +158,8 @@ export type WsCmd =
   | { type: "sleep"; minutes: number }
   /** Shuffles the up-next queue once (Wallsong songs only). */
   | { type: "shuffle" }
+  /** Replaces up next with a fresh set of songs like the one playing. */
+  | { type: "refreshUpNext" }
   | { type: "hello" };
 
 /** Something on the desktop or in a folder (src-tauri/src/shelf.rs). */

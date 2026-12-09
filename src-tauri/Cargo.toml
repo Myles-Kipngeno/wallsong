@@ -54,6 +54,22 @@ windows = { version = "0.61", features = [
   # Wallsong's child and survives `tauri dev` rebuilds and End task.
   "Win32_System_Ole",
   "Win32_System_Variant",
+  # Desktop watch: Explorer's desktop windows changing (SetWinEventHook), lock/unlock,
+  # local time for the desktop debug log, and the Windows wallpaper backup.
+  "Win32_UI_Accessibility",
+  "Win32_System_RemoteDesktop",
+  "Win32_System_SystemInformation",
+  "Win32_System_Registry",
+  "Win32_System_LibraryLoader",
+  # The icon band: the desktop's scaling.
+  "Win32_UI_HiDpi",
+  # Player volume: the playing app's volume in Windows' mixer (WASAPI audio sessions),
+  # or the system volume when the app has none.
+  "Win32_Media_Audio",
+  "Win32_Media_Audio_Endpoints",
+  "Win32_System_Com_StructuredStorage",
+  # Connect Spotify: SHA-256 and random bytes for the PKCE sign-in (BCrypt).
+  "Win32_Security_Cryptography",
 ] }
 
 [profile.release]

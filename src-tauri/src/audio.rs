@@ -64,6 +64,12 @@ impl Analyser {
 
     /// `mono` is one buffer of samples already mixed down to one channel.
     fn process(&mut self, mono: impl Iterator<Item = f32>, shared: &Shared) {
+        // Nothing shows the beat while a window covers the screen: leave the samples unread
+        // (the mixdown is lazy, so this skips all of it). The stream itself stays open, so the
+        // glow picks up again at once.
+        if COVERED.load(Ordering::Relaxed) {
+            return;
+        }
         let mut sum = 0.0f32;
         let mut n = 0usize;
         for x in mono {

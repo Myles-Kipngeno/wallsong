@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
-import { call, on } from "../lib/bus";
+import { call, on, send } from "../lib/bus";
+import type { GlassPiece } from "../lib/glass";
 import { setFramePaused } from "../lib/frame";
 import { inTauri } from "../lib/native";
 import { usePalette } from "../lib/palette";
@@ -11,11 +12,15 @@ import { Dock, saveDockItems, type DockPlace } from "./Dock";
 import { ContinuePlaying, NowStarting } from "./Library";
 import { anchorOf, ContextMenu, Floating, type Anchor, type MenuEntry } from "./menus";
 import { cardSpot, FloatingPlayer, MINI_MARGIN, playerMenu, useLyricLine, type OverlayCmd } from "./PlayerCard";
-import { IconRow, PlayerBar } from "./PlayerBar";
+import { IconRow } from "./PlayerBar";
 import { MorePopover, SleepPopover, SourcePopover, TimingPopover, VolumePopover } from "./popovers";
 import { SettingsPanel } from "./SettingsPanel";
 import { Icon } from "./icons";
 import { api, command, useSessions, useWorkArea, useWs } from "./shared";
+import { SHELF, SHELF_ZONE, shelfOn } from "../lib/shelfLayout";
+import { Shelf, shelfHoldsFocus } from "./Shelf";
+import { SearchCard, SongList, SourceMenu, StartingCard, VideoBar, type Starting } from "./VideoUi";
+import { activeService, playsInWallsong, serviceById, sourceName, type ServiceId } from "./services";
 import type { ControlsPopover } from "./tiles/ControlsTile";
 import "./overlay.css";
 
@@ -33,12 +38,13 @@ export type Open =
   | "suggestions"
   | "desktop" //                                          the Dock's Desktop panel
   | "addTile" //                                          Edit Dock's "+" picker
-  | "dockMenu" | "pinMenu" | "playerMenu"; //             right-click menus
+  | "dockMenu" | "pinMenu" | "playerMenu" //              right-click menus
+  | "shelf"; //                                           an open stack on the desktop shelf, or its item menu
 
-const SEARCH_DEBOUNCE_MS = 220;
+const SEARCH_DEBOUNCE_MS = 250;
 const SUGGEST_DEBOUNCE_MS = 100;
 /** Clicks on these don't close what's open: the open piece itself, and the buttons that toggle it. */
-const KEEPS_OPEN = ".popover, .pop-trigger, .continue-menu, .suggestions, .search-pill, .context-menu, .floating-pop, .dk-panel, .dk-picker";
+const KEEPS_OPEN = ".popover, .pop-trigger, .continue-menu, .suggestions, .search-pill, .context-menu, .floating-pop, .dk-panel, .dk-picker, .vu-source-menu, .sh-keep";
 /** The popovers that float: from the player menu, the card's buttons, or the Dock's Controls tile. */
 const POPOVERS = ["source", "timing", "sleep", "volume", "more"] as const;
 type PopoverName = (typeof POPOVERS)[number];
@@ -53,8 +59,26 @@ const CARD_RESTORE_MS = 5000;
  * mouse passes through to the desktop everywhere else. Returns `reportNow` for
  * changes that can't wait for the next tick (opening or closing something).
  */
+/**
+ * Glass pieces of the player bar layout, in this window's CSS px. Pieces inside the tilted song
+ * list are left out: their on-screen shape isn't a rectangle.
+ */
+function glassPieces(): GlassPiece[] {
+  const out: GlassPiece[] = [];
+  document.querySelectorAll<HTMLElement>(".vu-glass, .vu-starting, .sh-glass").forEach((el) => {
+    if (el.closest(".vu-list-tilt")) return;
+    const css = getComputedStyle(el);
+    if (css.visibility === "hidden" || css.display === "none" || Number(css.opacity) < 0.05) return;
+    const r = el.getBoundingClientRect();
+    if (r.width < 1 || r.height < 1) return;
+    out.push({ x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height), radius: css.borderRadius, blur: el.classList.contains("vu-starting") ? 30 : 24 });
+  });
+  return out;
+}
+
 function useHitRegions(): () => void {
   const last = useRef("");
+  const lastGlass = useRef("");
   const rafId = useRef<number | null>(null);
 
   const reportNow = useCallback(() => {
@@ -71,6 +95,13 @@ function useHitRegions(): () => void {
     if (key !== last.current) {
       last.current = key;
       void call("overlay_regions", { rects }).catch(() => {});
+    }
+    // The glass pieces: the wallpaper blurs what's under them (this window can't see it).
+    const glass = glassPieces();
+    const glassKey = JSON.stringify(glass);
+    if (glassKey !== lastGlass.current) {
+      lastGlass.current = glassKey;
+      send<GlassPiece[]>("glass", glass);
     }
   }, []);
 
@@ -95,6 +126,8 @@ function useHitRegions(): () => void {
     observeHits();
 
     const mo = new MutationObserver((records) => {
+      // The progress line restyles itself many times a second and never moves anything.
+      if (records.every((r) => r.type === "attributes" && r.attributeName === "style" && (r.target as Element).closest?.(".vu-progress"))) return;
       if (records.some((r) => r.type === "childList" || r.attributeName === "data-hit")) {
         observeHits();
       }
@@ -103,6 +136,8 @@ function useHitRegions(): () => void {
     mo.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["style", "class", "data-hit"] });
 
     document.body.addEventListener("transitionend", scheduleReport);
+    // Menus and cards rise into place; measure them where they end up.
+    document.body.addEventListener("animationend", scheduleReport);
     window.addEventListener("resize", scheduleReport);
 
     return () => {
@@ -110,6 +145,7 @@ function useHitRegions(): () => void {
       mo.disconnect();
       ro.disconnect();
       document.body.removeEventListener("transitionend", scheduleReport);
+      document.body.removeEventListener("animationend", scheduleReport);
       window.removeEventListener("resize", scheduleReport);
     };
   }, [reportNow, scheduleReport]);
@@ -153,6 +189,19 @@ export default function Overlay() {
   const lastSearched = useRef("");
 
   const reportNow = useHitRegions();
+  /** The player bar (video) layout: the new glass UI. */
+  const barMode = !dockMode;
+  /** The "Starting on" card, the picked search result flying to it, and short notices. */
+  const [starting, setStarting] = useState<Starting | null>(null);
+  const [flyer, setFlyer] = useState<{ src: string | null; from: DOMRect; to: { x: number; y: number; scale: number } | null } | null>(null);
+  const [leaving, setLeaving] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+  const toastTimer = useRef<number | undefined>(undefined);
+  const showToast = useCallback((text: string) => {
+    setToast(text);
+    window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setToast(null), 2600);
+  }, []);
 
   const view = stack[stack.length - 1] ?? null;
   const searchOpen = view?.kind === "search" || (stack.some((v) => v.kind === "search") && view?.kind !== "settings");
@@ -199,14 +248,24 @@ export default function Overlay() {
     reportNow();
   }, [open, stack, anythingOpen, editing, reportNow]);
 
+  const collapsedRef = useRef(collapsed);
+  collapsedRef.current = collapsed;
+  const barModeRef = useRef(barMode);
+  barModeRef.current = barMode;
   const openSearch = useCallback(() => {
+    // Collapsed to just the bar: Ctrl+Alt+Space (or search) brings everything back.
+    if (collapsedRef.current) void saveSettings({ controls: { listCollapsed: false } });
+    setOpen(null);
     setStack((s) => (s[s.length - 1]?.kind === "search" ? s : [{ kind: "search" }]));
     requestAnimationFrame(() => {
       input.current?.focus();
       input.current?.select();
     });
   }, []);
-  const openSettings = useCallback((section?: string) => setStack([{ kind: "settings", section }]), []);
+  const openSettings = useCallback((section?: string) => {
+    setOpen(null);
+    setStack([{ kind: "settings", section }]);
+  }, []);
 
   const [dismissedUpdate, setDismissedUpdate] = useState<string | null>(null);
   const [updateCountdown, setUpdateCountdown] = useState<number | null>(null);
@@ -265,11 +324,15 @@ export default function Overlay() {
         input.current?.blur();
       }
     };
+    // The shelf's Windows context menu takes the focus while it's up; the shelf stays open for it.
+    const onBlur = () => {
+      if (!shelfHoldsFocus()) closeAll();
+    };
     window.addEventListener("keydown", onKey);
-    window.addEventListener("blur", closeAll);
+    window.addEventListener("blur", onBlur);
     return () => {
       window.removeEventListener("keydown", onKey);
-      window.removeEventListener("blur", closeAll);
+      window.removeEventListener("blur", onBlur);
     };
   }, [open, editing, stack.length, back, close, closeAll]);
 
@@ -294,6 +357,8 @@ export default function Overlay() {
     const text = query.trim();
     if (text.length < 2 || text === lastSearched.current) return;
     const s = setTimeout(() => {
+      // The player bar layout goes straight to results; suggestions are the Dock's.
+      if (barModeRef.current) return;
       api
         .suggest(text)
         .then((r) => {
@@ -354,6 +419,52 @@ export default function Overlay() {
     },
     [openArtist, openAlbum, close],
   );
+
+  // ---------- the player bar layout: picking a result, the "Starting on" card ----------
+
+  const serviceLabel = (id: ServiceId | null) => (id ? serviceById(id).name : sourceName(settings, sessions));
+
+  /**
+   * A search result was picked. Wallsong sources (YouTube Music, Automatic, Wallsong only) play
+   * it here; any other service opens its own search for "<title> <artist>" and is followed.
+   * Either way the tile flies to the centre, the card fades, and the "Starting on" card shows.
+   */
+  const pickResult = useCallback(
+    (item: MusicItem, from: HTMLElement) => {
+      const playable = !!item.videoId && item.kind !== "artist" && item.kind !== "album";
+      if (!playable) return openItem(item);
+      const inWallsong = playsInWallsong(settings.source);
+      const service: ServiceId | null = inWallsong ? "ytmusic" : activeService(settings, ws, sessions);
+      if (inWallsong) command({ type: "play", item });
+      else if (service) {
+        const query = `${item.title} ${item.artists[0] ?? ""}`.trim();
+        void call("open_service", { service, query, ifClosed: false }).catch(() => {});
+        showToast(`Opening in ${serviceById(service).name}`);
+      }
+      const r = from.getBoundingClientRect();
+      const stage = document.querySelector(".overlay")?.getBoundingClientRect();
+      const css = getComputedStyle(document.querySelector(".overlay") ?? document.body);
+      const sx = parseFloat(css.getPropertyValue("--X")) + 0.55 * parseFloat(css.getPropertyValue("--W"));
+      const sy = parseFloat(css.getPropertyValue("--Y")) + 0.58 * parseFloat(css.getPropertyValue("--H"));
+      setFlyer({ src: item.thumbnail, from: r, to: stage ? { x: sx - (r.left + r.width / 2), y: sy - (r.top + r.height / 2), scale: 2 } : null });
+      setLeaving(true);
+      window.setTimeout(() => {
+        setFlyer(null);
+        setLeaving(false);
+        close();
+        setStarting({ key: Date.now(), title: item.title, artist: item.artists.join(", "), art: item.thumbnail, service, serviceName: serviceLabel(service) });
+      }, 250);
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [settings, ws, sessions, openItem, close, showToast],
+  );
+
+  const pickSource = (source: string, service: ServiceId | null) => {
+    void saveSettings({ source });
+    setOpen(null);
+    // Not running yet: open its app, or its site.
+    if (service && service !== "ytmusic") void call("open_service", { service, query: null, ifClosed: true }).catch(() => {});
+  };
 
   const goToArtist = useCallback(
     (name: string) => {
@@ -535,11 +646,27 @@ export default function Overlay() {
     },
   };
 
-  const style = { "--c1": c1, "--c2": c2, "--c3": c3, "--dock-clear": `${dockClear}px` } as CSSProperties;
+  // The player bar layout works in the content area: the work area minus the shelf zone (106 px)
+  // when the desktop shelf is on. The bar then sits 14 px above the shelf.
+  const withShelf = barMode && shelfOn(settings);
+  const content = { x: wx, y: wy, w: ww, h: Math.max(160, wh - (withShelf ? SHELF_ZONE : 0)) };
+  const shelfTop = wy + wh - SHELF.gap - SHELF.height;
+
+  const style = {
+    "--c1": c1,
+    "--c2": c2,
+    "--c3": c3,
+    "--dock-clear": `${dockClear}px`,
+    "--X": `${content.x}px`,
+    "--Y": `${content.y}px`,
+    "--W": `${content.w}px`,
+    "--H": `${content.h}px`,
+    ...(withShelf ? { "--bar-bottom": `${shelfTop - SHELF.barGap}px` } : {}),
+  } as CSSProperties;
 
   return (
     <div
-      className={`overlay${view ? " busy" : ""}${dockMode ? " dock-mode" : ""}`}
+      className={`overlay${view ? " busy" : ""}${dockMode ? " dock-mode" : " vu"}`}
       style={style}
       // A click on another Wallsong piece closes an open menu, like any app's menus.
       onPointerDownCapture={(e) => {
@@ -554,11 +681,22 @@ export default function Overlay() {
           and doesn't fall through to the desktop. Nothing open, no scrim: clicks pass through again. */}
       {anythingOpen && <div className="scrim" data-hit onPointerDown={closeAll} />}
 
-      {!collapsed && <ContinuePlaying ws={ws} settings={settings} sessions={sessions} open={open} setOpen={setOpen} />}
+      {!collapsed &&
+        (barMode ? (
+          <SongList ws={ws} settings={settings} open={open} setOpen={setOpen} />
+        ) : (
+          <ContinuePlaying ws={ws} settings={settings} sessions={sessions} open={open} setOpen={setOpen} />
+        ))}
 
-      {!view && <NowStarting ws={ws} />}
+      {!barMode && !view && <NowStarting ws={ws} />}
 
-      {view && (
+      {barMode && view?.kind === "search" && !collapsed && (
+        <SearchCard results={results} searching={searching} error={searchError} leaving={leaving} onPick={pickResult} />
+      )}
+      {barMode && starting && !collapsed && <StartingCard key={starting.key} starting={starting} ws={ws} onDone={() => setStarting(null)} />}
+      {flyer && <Flyer flyer={flyer} />}
+
+      {view && !(barMode && view.kind === "search") && (
         <section className={`card card-${view.kind}`} data-hit key={view.kind === "artist" || view.kind === "album" ? view.browseId : view.kind}>
           <header className="card-head">
             {stack.length > 1 && (
@@ -627,7 +765,9 @@ export default function Overlay() {
           </div>
         )}
 
-      {ws?.notice && <div className="toast">{ws.notice}</div>}
+      {withShelf && <Shelf settings={settings} workArea={workArea} open={open} setOpen={setOpen} onToast={showToast} />}
+
+      {(toast || ws?.notice) && <div className="toast">{toast ?? ws?.notice}</div>}
 
       {dockMode ? (
         <Dock
@@ -652,8 +792,26 @@ export default function Overlay() {
           onControlsPopover={toggleTilePopover}
         />
       ) : (
-        <PlayerBar {...rowProps} settings={settings} sessions={sessions} setOpen={setOpen} onGoToArtist={goToArtist} onGoToAlbum={goToAlbum} onOpenPlayer={openPlayer} />
+        <VideoBar
+          ws={ws}
+          settings={settings}
+          sessions={sessions}
+          open={open}
+          setOpen={setOpen}
+          collapsed={collapsed}
+          onCollapse={rowProps.onCollapse}
+          searchOpen={searchOpen}
+          query={query}
+          onQuery={setQuery}
+          onSubmit={() => runSearch(query)}
+          onOpenSearch={rowProps.onOpenSearch}
+          onOpenSettings={rowProps.onOpenSettings}
+          inputRef={input}
+          onPopover={(name, at) => openPopoverAt(name, at)}
+          onOpenPlayer={openPlayer}
+        />
       )}
+      {barMode && open === "source" && <SourceMenu settings={settings} sessions={sessions} onPick={pickSource} />}
 
       {cardShown && !miniWanted && (
         <FloatingPlayer
@@ -675,7 +833,7 @@ export default function Overlay() {
 
       {popAnchor && isPopover(open) && (
         <Floating anchor={popAnchor}>
-          {open === "source" && <SourcePopover settings={settings} sessions={sessions} />}
+          {open === "source" && !barMode && <SourcePopover settings={settings} sessions={sessions} />}
           {open === "sleep" && <SleepPopover ws={ws} onDone={() => setOpen(null)} />}
           {open === "timing" && <TimingPopover ws={ws} />}
           {open === "volume" && <VolumePopover ws={ws} vertical={popAnchor.upright} />}
@@ -690,10 +848,29 @@ export default function Overlay() {
                 openSearch();
               }}
               onDone={() => setOpen(null)}
+              onTiming={() => setOpen("timing")}
             />
           )}
         </Floating>
       )}
     </div>
   );
+}
+
+/** The picked search result flying from its tile to the centre stage. */
+function Flyer({ flyer }: { flyer: { src: string | null; from: DOMRect; to: { x: number; y: number; scale: number } | null } }) {
+  const [go, setGo] = useState(false);
+  useEffect(() => {
+    const id = requestAnimationFrame(() => setGo(true));
+    return () => cancelAnimationFrame(id);
+  }, []);
+  const { from, to } = flyer;
+  const style: CSSProperties = {
+    left: from.left,
+    top: from.top,
+    width: from.width,
+    height: from.height,
+    transform: go && to ? `translate(${to.x}px, ${to.y}px) scale(${to.scale})` : "none",
+  };
+  return flyer.src ? <img className="vu-flyer" src={flyer.src} alt="" style={style} /> : <div className="vu-flyer" style={{ ...style, background: "rgba(255,255,255,0.15)" }} />;
 }

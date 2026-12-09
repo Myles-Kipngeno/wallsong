@@ -86,7 +86,12 @@ export function subscribeFrame(callback: FrameListener, fps = 0): () => void {
   return frameScheduler.subscribe(callback, fps);
 }
 
-/** Pauses or resumes the entire animation frame loop (e.g. when the window is covered). */
+/**
+ * Pauses or resumes the entire animation frame loop (e.g. when the window is covered).
+ * CSS animations stop too (`ws-covered` on <html>, see styles.css), so nothing on the
+ * page asks the compositor for frames while no one can see it.
+ */
 export function setFramePaused(paused: boolean) {
   frameScheduler.setPaused(paused);
+  if (typeof document !== "undefined") document.documentElement.classList.toggle("ws-covered", paused);
 }

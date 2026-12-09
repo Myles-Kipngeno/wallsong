@@ -42,7 +42,50 @@ pub fn merge(base: &mut Value, patch: &Value) {
 pub fn migrate(value: &mut Value) -> bool {
     let icons = migrate_icon_switch(value);
     let controls = add_controls_tile(value);
-    icons || controls
+    let band = migrate_desktop_shelf(value);
+    let bar = migrate_video_bar(value);
+    icons || controls || band || bar
+}
+
+/// The player bar (video layout) replaces the Dock as the default bottom layout. Done once,
+/// marked by `controls.videoBar`: the old default "dock" becomes "bar". Afterwards picking
+/// the Dock in Settings > Controls sticks.
+pub fn migrate_video_bar(value: &mut Value) -> bool {
+    let Some(root) = value.as_object_mut() else { return false };
+    let Some(controls) = root.entry("controls").or_insert_with(|| json!({})).as_object_mut() else { return false };
+    if controls.get("videoBar").and_then(Value::as_bool) == Some(true) {
+        return false;
+    }
+    if controls.get("bottom").and_then(Value::as_str).map_or(true, |v| v == "dock") {
+        controls.insert("bottom".into(), json!("bar"));
+    }
+    controls.insert("videoBar".into(), json!(true));
+    true
+}
+
+/// The desktop shelf is the default. `general.desktopIcons` is "shelf" (Wallsong's shelf),
+/// "desktop" (Windows' icons, your own layout) or "dock" (hidden). Done once, marked by
+/// `general.desktopShelf`: the bottom band ("band"), no value, and the old default "dock" from
+/// before the band (no `general.iconBand` mark) become "shelf"; "desktop" stays, and so does a
+/// "dock" picked as Hidden later.
+pub fn migrate_desktop_shelf(value: &mut Value) -> bool {
+    let Some(root) = value.as_object_mut() else { return false };
+    let Some(general) = root.entry("general").or_insert_with(|| json!({})).as_object_mut() else { return false };
+    if general.get("desktopShelf").and_then(Value::as_bool) == Some(true) {
+        return false;
+    }
+    let picked_hidden = general.get("iconBand").and_then(Value::as_bool) == Some(true);
+    match general.get("desktopIcons").and_then(Value::as_str) {
+        None | Some("band") => {
+            general.insert("desktopIcons".into(), json!("shelf"));
+        }
+        Some("dock") if !picked_hidden => {
+            general.insert("desktopIcons".into(), json!("shelf"));
+        }
+        _ => {}
+    }
+    general.insert("desktopShelf".into(), json!(true));
+    true
 }
 
 /// v0.5.1 adds the Controls tile to the Dock, right after Now Playing (at the end
@@ -172,7 +215,8 @@ mod tests {
     fn migrate_runs_every_step() {
         let mut old = json!({"general": {"hideDesktopIcons": false}, "dock": {"items": [{"type": "nowPlaying"}]}});
         assert!(migrate(&mut old));
-        assert_eq!(old["general"], json!({"desktopIcons": "desktop"}));
+        assert_eq!(old["general"], json!({"desktopIcons": "desktop", "desktopShelf": true}));
+        assert_eq!(old["controls"], json!({"bottom": "bar", "videoBar": true}));
         assert_eq!(old["dock"]["items"], json!([{"type": "nowPlaying"}, {"type": "controls"}]));
         // Up to date: nothing more to do.
         assert!(!migrate(&mut old));
