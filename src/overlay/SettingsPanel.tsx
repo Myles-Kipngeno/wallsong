@@ -8,7 +8,7 @@ import { call } from "../lib/bus";
 import { inTauri } from "../lib/native";
 import { CLOCK_FONTS, LYRIC_FONTS } from "../lib/fonts";
 import { GLOW_STYLE_HINTS } from "../components/GlowCanvas";
-import { CARD_LAYOUTS, LYRIC_STYLES, saveSettings, type DisplayRole, type LyricStyle, type Settings } from "../lib/settings";
+import { CARD_LAYOUTS, LYRIC_STYLES, isSceneStyle, saveSettings, type DisplayRole, type LyricStyle, type Settings } from "../lib/settings";
 import { checkForUpdates, installUpdate, type UpdateStatus } from "../lib/updater";
 import type { Place, WsState } from "../lib/types";
 import { resetDock } from "./Dock";
@@ -190,8 +190,8 @@ function ColourRow({ label, value, onChange }: { label: string; value: string; o
 
 const pct = (v: number) => `${Math.round(v * 100)}%`;
 
-/** The style gallery: the newest (Globe, Depth, Cascade, Tape, Orbit, Slam, Mixed, Roll) first. */
-const NEWEST = ["globe", "depth", "cascade", "tape", "orbit", "slam", "mixed", "roll"];
+/** The style gallery: the newest (Book, Globe, Depth, Cascade, Tape, Orbit, Slam, Mixed, Roll) first. */
+const NEWEST = ["book", "globe", "depth", "cascade", "tape", "orbit", "slam", "mixed", "roll"];
 const GALLERY = [...NEWEST.map((id) => LYRIC_STYLES.find((s) => s.id === id)!), ...LYRIC_STYLES.filter((s) => !NEWEST.includes(s.id))];
 
 const isSection = (s: string | undefined): s is Section => SECTIONS.some((x) => x.id === s);
@@ -230,8 +230,8 @@ export function SettingsPanel({
   const pickStyle = (style: LyricStyle) => {
     // The big-word styles look best with the compact clock: switch it the first time only, so it can be switched back.
     const bigWords = style === "roll" || style === "globe" || isMotionStyle(style);
-    // The tray's "Lyric style" item goes back from Globe to the style picked before it.
-    const lyrics = style === "globe" && ly.style !== "globe" ? { style, previousStyle: ly.style } : { style };
+    // The tray's "Lyric style" item comes back from Globe and Book to the line style picked before them.
+    const lyrics = isSceneStyle(style) && !isSceneStyle(ly.style) ? { style, previousStyle: ly.style } : { style };
     if (bigWords && !ly.rollClockApplied) void saveSettings({ lyrics: { ...lyrics, rollClockApplied: true }, clock: { layout: "compact" } });
     else void saveSettings({ lyrics });
   };
@@ -676,6 +676,16 @@ function GlobePreview() {
 /** Tiny static sample of each lyric style for the gallery (Globe, Depth and the motion styles move). */
 function StylePreview({ id }: { id: string }) {
   if (id === "globe") return <GlobePreview />;
+  if (id === "book")
+    return (
+      <span className="tp-book-page">
+        <span>the lamps along the harbour came on one by one, and </span>
+        <b>
+          <mark>your</mark> <mark className="now">words</mark> read
+        </b>
+        <span> as the water broke them into pieces</span>
+      </span>
+    );
   if (id === "depth") return <DepthPreview />;
   if (isMotionStyle(id)) {
     const f = TILE_FRAMES[id];

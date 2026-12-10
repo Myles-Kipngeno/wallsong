@@ -48,8 +48,8 @@ const LABEL_MAX = 18;
 const bassLevel = () => beat.level;
 const reducedMotion = () => typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-/** Song time for one ball, in seconds. */
-class SongClock {
+/** Song time for one ball (or one book page), in seconds. */
+export class SongClock {
   private shown = Number.NaN;
   private jumpAt = 0;
   private frozen: number | null = null;

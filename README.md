@@ -130,9 +130,9 @@ Edits on your PC show up at once only in `npm run tauri dev`. The installed Wall
 
 1. Commit and push to `main`, or merge a pull request into it. Pushes to other branches, and changes to only `.md` files, don't make a release.
 2. GitHub Actions (`.github/workflows/release.yml`) checks the code, builds the installer and publishes it as a new release. This takes about 6–7 minutes. The version number goes up by itself: it's the one in `src-tauri/tauri.conf.json` if that hasn't been released yet, otherwise the next patch after the newest release (0.5.4 → 0.5.5). Raise it in `tauri.conf.json` yourself for a bigger step such as 0.6.0.
-3. The installed app checks for a new release every 3 minutes (and 6 seconds after it starts). It downloads the update, shows "Wallsong v0.5.5 ready · Updating in 6s" with a **Later** button, then installs it and restarts.
+3. The installed app checks for a new release every 3 minutes (and 6 seconds after it starts) and downloads it. A small popup then appears above the right end of the taskbar, over whatever you're doing, with **Update now** and **Later**. With Auto-install on, it also counts down ("Updating in 10s") and installs by itself unless you press **Later**. Wallsong restarts on the new version.
 
-So a push usually reaches the desktop in about 10 minutes. To skip the wait, choose **Check for updates** in the tray menu. Settings → General → Auto-updates: **Auto-install** (the default), **Notify** (asks first) or **Manual**.
+So a push usually reaches the desktop in about 10 minutes. To skip the wait, choose **Check for updates** in the tray menu: the same popup shows the check, then the download, then **Update now**. **Later** keeps that version quiet until Wallsong next starts. Settings → General → Auto-updates: **Auto-install** (the default), **Notify** (the popup waits for you) or **Manual** (no checks until you ask).
 
 ## Gate P: v0.5.2 Performance & Efficiency tests on your PC
 

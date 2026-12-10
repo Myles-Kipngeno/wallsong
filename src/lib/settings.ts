@@ -22,6 +22,7 @@ export const LYRIC_STYLES = [
   { id: "mixed", label: "Mixed", hint: "Cascade, Tape, Orbit or Slam, picked line by line" },
   { id: "depth", label: "Depth", hint: "Fly through the words, one at a time" },
   { id: "globe", label: "Globe", hint: "The song wrapped round a glass ball that turns word by word" },
+  { id: "book", label: "Book", hint: "Lyrics printed in a page of a novel, highlighted as they're sung" },
 ] as const;
 
 export type LyricStyle = (typeof LYRIC_STYLES)[number]["id"];
@@ -85,7 +86,7 @@ export interface Settings {
     orbitLook: "flat" | "deep";
     /** Cascade, Tape, Orbit, Slam and Mixed: album accent for red and album secondary for gold. */
     albumColours: boolean;
-    /** The style used before Globe, for the tray's "Lyric style" item to go back to. */
+    /** The line style used before Globe or Book, for the tray's "Lyric style" item to come back to. */
     previousStyle: LyricStyle;
   };
   clock: {
@@ -216,13 +217,17 @@ export const DEFAULT_SETTINGS: Settings = {
   liked: [],
 };
 
+/** Globe and Book draw the whole screen; every other style is a line style. */
+export const isSceneStyle = (style: LyricStyle): boolean => style === "globe" || style === "book";
+
 /**
- * The tray's "Lyric style" item: Globe, or back from Globe to the style used before it
- * (the classic line view, Stack, if there wasn't one).
+ * The tray's "Lyric style" item cycles Globe -> Book -> the line style used before them (the
+ * classic line view, Stack, if there wasn't one) -> Globe.
  */
 export function lyricStyleToggle(lyrics: Settings["lyrics"]): SettingsPatch {
-  if (lyrics.style !== "globe") return { lyrics: { style: "globe", previousStyle: lyrics.style } };
-  return { lyrics: { style: lyrics.previousStyle !== "globe" ? lyrics.previousStyle : "stack" } };
+  if (lyrics.style === "globe") return { lyrics: { style: "book" } };
+  if (lyrics.style === "book") return { lyrics: { style: isSceneStyle(lyrics.previousStyle) ? "stack" : lyrics.previousStyle } };
+  return { lyrics: { style: "globe", previousStyle: lyrics.style } };
 }
 
 type Plain = Record<string, unknown>;

@@ -505,8 +505,9 @@ function DepthStyle({ lines, index, sung }: StyleProps) {
   return <Depth lines={adapted} index={index} sung={sung} />;
 }
 
-// The globe (src/lyrics/globe) is drawn by the wallpaper itself: it needs the song, not these lines.
-type ClassicStyle = Exclude<LyricStyle, MotionMode | "globe">;
+// The globe (src/lyrics/globe) and the book (src/lyrics/book) are drawn by the wallpaper itself:
+// they need the song, not these lines.
+type ClassicStyle = Exclude<LyricStyle, MotionMode | "globe" | "book">;
 
 const STYLES: Record<ClassicStyle, (p: StyleProps) => React.ReactElement> = {
   stack: Stack,
@@ -527,7 +528,7 @@ const DEFAULT_MOTION: MotionOptions = { size: 1, orbitLook: "flat", albumColours
 
 interface StageProps {
   lines: TimedLine[];
-  style: Exclude<LyricStyle, "globe">;
+  style: Exclude<LyricStyle, "globe" | "book">;
   /** Song time for the lyrics (offset and reading lead already applied). */
   timeMs: () => number;
   playing?: boolean;

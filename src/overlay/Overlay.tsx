@@ -5,7 +5,7 @@ import { setFramePaused } from "../lib/frame";
 import { inTauri } from "../lib/native";
 import { usePalette } from "../lib/palette";
 import { saveSettings, useSettings, type DockItem } from "../lib/settings";
-import { installUpdate, useUpdateState } from "../lib/updater";
+import { useUpdateState } from "../lib/updater";
 import type { AlbumPage, ArtistPage, MusicItem, SearchResults } from "../lib/types";
 import { AlbumView, ArtistView, SearchView } from "./Browse";
 import { Dock, saveDockItems, type DockPlace } from "./Dock";
@@ -71,7 +71,9 @@ function glassPieces(): GlassPiece[] {
     if (css.visibility === "hidden" || css.display === "none" || Number(css.opacity) < 0.05) return;
     const r = el.getBoundingClientRect();
     if (r.width < 1 || r.height < 1) return;
-    out.push({ x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height), radius: css.borderRadius, blur: el.classList.contains("vu-starting") ? 30 : 24 });
+    // Book style turns the player bar's glass light (the shelf keeps its own dark glass).
+    const light = !!el.closest(".overlay.paper") && !el.classList.contains("sh-glass");
+    out.push({ x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height), radius: css.borderRadius, blur: el.classList.contains("vu-starting") ? 30 : 24, light });
   });
   return out;
 }
@@ -175,6 +177,8 @@ export default function Overlay() {
   const [editing, setEditing] = useState(false);
   const collapsed = settings.controls.listCollapsed;
   const dockMode = settings.controls.bottom === "dock";
+  // Book style: the wallpaper is a printed page, so the player bar's pieces turn light with dark ink.
+  const paper = settings.lyrics.visible && settings.lyrics.style === "book";
   const [query, setQuery] = useState("");
   const [suggestions, setSuggestions] = useState<string[]>([]);
   const [results, setResults] = useState<SearchResults | null>(null);
@@ -267,9 +271,6 @@ export default function Overlay() {
     setStack([{ kind: "settings", section }]);
   }, []);
 
-  const [dismissedUpdate, setDismissedUpdate] = useState<string | null>(null);
-  const [updateCountdown, setUpdateCountdown] = useState<number | null>(null);
-
   // Tray menu and Ctrl+Alt+Space.
   useEffect(() => {
     const offs: Array<() => void> = [];
@@ -277,39 +278,12 @@ export default function Overlay() {
     const keep = (u: () => void) => (disposed ? u() : offs.push(u));
     on("open-search", openSearch).then(keep);
     on("open-settings", () => openSettings()).then(keep);
-    on("open-updates", () => openSettings("general")).then(keep);
     on<{ covered: boolean }>("visibility", (v) => setFramePaused(v.covered)).then(keep);
     return () => {
       disposed = true;
       offs.forEach((o) => o());
     };
   }, [openSearch, openSettings]);
-
-  // Auto-install downloaded updates after a short cancellable notice when enabled.
-  useEffect(() => {
-    if (
-      updateState?.phase !== "ready" ||
-      !updateState.version ||
-      settings.general.autoUpdate !== "auto" ||
-      dismissedUpdate === updateState.version
-    ) {
-      setUpdateCountdown(null);
-      return;
-    }
-    let left = 6;
-    setUpdateCountdown(left);
-    const id = window.setInterval(() => {
-      left -= 1;
-      if (left <= 0) {
-        window.clearInterval(id);
-        setUpdateCountdown(null);
-        void installUpdate().catch(() => {});
-      } else {
-        setUpdateCountdown(left);
-      }
-    }, 1000);
-    return () => window.clearInterval(id);
-  }, [updateState?.phase, updateState?.version, settings.general.autoUpdate, dismissedUpdate]);
 
   // Esc closes a menu, then leaves Edit Dock, then goes back, then closes the card.
   // Switching to another app folds everything away.
@@ -666,7 +640,7 @@ export default function Overlay() {
 
   return (
     <div
-      className={`overlay${view ? " busy" : ""}${dockMode ? " dock-mode" : " vu"}`}
+      className={`overlay${view ? " busy" : ""}${dockMode ? " dock-mode" : " vu"}${paper ? " paper" : ""}`}
       style={style}
       // A click on another Wallsong piece closes an open menu, like any app's menus.
       onPointerDownCapture={(e) => {
@@ -729,41 +703,6 @@ export default function Overlay() {
           </div>
         </section>
       )}
-
-      {updateState &&
-        (updateState.phase === "downloading" ||
-          updateState.phase === "installing" ||
-          (updateState.phase === "ready" && dismissedUpdate !== updateState.version)) && (
-          <div className="update-banner" data-hit={updateState.phase === "ready" ? "" : undefined}>
-            <span className="update-banner-text">
-              {updateState.phase === "downloading" &&
-                `Downloading Wallsong v${updateState.version ?? ""}${
-                  updateState.total ? ` (${Math.min(100, Math.round((updateState.downloaded / updateState.total) * 100))}%)` : "…"
-                }`}
-              {updateState.phase === "installing" && `Updating to Wallsong v${updateState.version ?? ""}…`}
-              {updateState.phase === "ready" &&
-                (updateCountdown !== null
-                  ? `Wallsong v${updateState.version} ready · Updating in ${updateCountdown}s`
-                  : `Wallsong v${updateState.version} is ready`)}
-            </span>
-            {updateState.phase === "ready" && (
-              <span className="update-banner-actions">
-                <button className="pill-btn primary" onClick={() => void installUpdate().catch(() => {})}>
-                  Update now
-                </button>
-                <button
-                  className="pill-btn"
-                  onClick={() => {
-                    setUpdateCountdown(null);
-                    setDismissedUpdate(updateState.version);
-                  }}
-                >
-                  Later
-                </button>
-              </span>
-            )}
-          </div>
-        )}
 
       {withShelf && <Shelf settings={settings} workArea={workArea} open={open} setOpen={setOpen} onToast={showToast} />}
 

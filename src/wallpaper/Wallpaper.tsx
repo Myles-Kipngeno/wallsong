@@ -14,6 +14,7 @@ import { GlowCanvas } from "../components/GlowCanvas";
 import { Backdrop } from "../components/Backdrop";
 import { LyricsStage } from "../lyrics/LyricsStage";
 import { GlobeStage } from "../lyrics/globe/GlobeStage";
+import { BookStage } from "../lyrics/book/BookStage";
 import { DEBUG_CLEAN, LYRICS_DEBUG, LyricsDebug, type MotionOptions } from "../lyrics/transitions";
 import { setDesktopDebug } from "../lib/desktopDebug";
 import { contentHeight } from "../lib/shelfLayout";
@@ -136,8 +137,11 @@ function Scene({
     "--content-h": `${contentHeight(settings)}px`,
   } as React.CSSProperties;
 
-  const withVideo = role !== "lyrics" && showVideo;
   const withWords = role !== "video";
+  // Book style: the screen is a page of a novel. The paper replaces the album art and the
+  // video, the glow is off, and the clock and notes are printed in dark ink (.stage.paper).
+  const paper = withWords && ly.visible && !LYRICS_DEBUG && !DEBUG_CLEAN && lyricStyle === "book";
+  const withVideo = role !== "lyrics" && showVideo && !paper;
   // A hidden player still streams and decodes its video: shrink it so YouTube drops to its smallest version.
   useEffect(() => {
     videoHost.current?.classList.toggle("hidden", !withVideo);
@@ -154,9 +158,10 @@ function Scene({
   useEffect(() => setDesktopDebug(desktopDebug, videoHost.current), [desktopDebug, videoHost]);
 
   return (
-    <main className="stage" style={clean ? { ...style, background: "#000" } : style}>
-      {/* The base layer, always drawn under the video: the blurred album art, or black. */}
-      {!clean && <Backdrop artwork={track?.artwork ?? null} />}
+    <main className={paper ? "stage paper" : "stage"} style={clean ? { ...style, background: "#000" } : style}>
+      {/* The base layer, always drawn under the video: the blurred album art, or black. In
+          Book style, the paper page with the song printed in it. */}
+      {!clean && (paper ? <BookStage lines={lyrics.kind === "synced" ? lyrics.raw : null} track={track} timeMs={timeMs} /> : <Backdrop artwork={track?.artwork ?? null} />)}
       <div className={`video-layer${withVideo && !clean ? " on" : ""}`} aria-hidden="true">
         <div ref={videoHost} className="video-host" />
         <div className="video-shade" />
@@ -171,7 +176,7 @@ function Scene({
       )}
       {withWords && ly.visible && !LYRICS_DEBUG && (
         <>
-          {lyrics.kind === "synced" && lyricStyle !== "globe" && (
+          {lyrics.kind === "synced" && lyricStyle !== "globe" && lyricStyle !== "book" && (
             <LyricsStage lines={lyrics.lines} style={lyricStyle} timeMs={timeMs} playing={playing} syncSeq={syncSeq} motion={motion} />
           )}
           {lyrics.kind === "instrumental" && <p className="lyrics-note">♪</p>}
@@ -179,7 +184,7 @@ function Scene({
           {track && lyrics.kind === "plain" && <p className="lyrics-note small">Only unsynced lyrics found</p>}
         </>
       )}
-      {settings.glow.visible && !clean && <GlowCanvas settings={settings.glow} palette={palette} playing={playing} />}
+      {settings.glow.visible && !clean && !paper && <GlowCanvas settings={settings.glow} palette={palette} playing={playing} />}
       {audioError && <p className="status">Glow can't hear the music: {audioError}</p>}
       {glass && !clean && <GlassPatches artwork={track?.artwork ?? null} />}
     </main>

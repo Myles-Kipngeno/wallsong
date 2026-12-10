@@ -1,0 +1,24 @@
+/* Book style: the paper is the whole background (it replaces the album-art backdrop). Same
+   colour as LyricBook's --paper, so a song change or a covered wallpaper shows blank paper. */
+.book-stage {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: #eceef2;
+  pointer-events: none;
+}
+
+/* Each song's page settles onto the paper. */
+.book-song {
+  position: absolute;
+  inset: 0;
+  animation: book-in 450ms ease-out;
+}
+
+@keyframes book-in {
+  from { opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .book-song { animation: none; }
+}

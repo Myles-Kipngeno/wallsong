@@ -41,3 +41,13 @@ export function checkForUpdates(): Promise<UpdateStatus> {
 export function installUpdate(): Promise<void> {
   return call<void>("app_update_install");
 }
+
+/** Sizes the update popup's window to the height its card needs (CSS px). */
+export function fitUpdatePopup(height: number): Promise<void> {
+  return call<void>("app_update_popup_fit", { height });
+}
+
+/** Closes the update popup; with `later`, background checks leave that version alone until restart. */
+export function closeUpdatePopup(later: boolean): Promise<void> {
+  return call<void>("app_update_popup_close", { later });
+}
