@@ -151,6 +151,27 @@ fn with_view<T: Send + 'static>(f: impl FnOnce(&IFolderView2) -> Result<T, Strin
     .map_err(|_| "the desktop thread panicked".to_string())?
 }
 
+/// Whether a desktop icon's cell covers (x, y), in the icon list's client coordinates.
+/// For clean view's double-click: one on an icon opens it and does nothing else.
+pub fn icon_at(x: i32, y: i32) -> Result<bool, String> {
+    with_view(move |view| unsafe {
+        let mut cell = POINT::default();
+        view.GetSpacing(&mut cell).map_err(|e| format!("no icon spacing: {e}"))?;
+        let count = view.ItemCount(SVGIO_ALLVIEW).map_err(|e| e.to_string())?;
+        for i in 0..count {
+            let Ok(pidl) = view.Item(i) else { continue };
+            let pos = view.GetItemPosition(pidl);
+            CoTaskMemFree(Some(pidl as *const _));
+            if let Ok(p) = pos {
+                if x >= p.x && x < p.x + cell.x && y >= p.y && y < p.y + cell.y {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    })
+}
+
 // ---------- backup and restore ----------
 
 /// Saves your layout, unless a backup already exists (it's never overwritten).

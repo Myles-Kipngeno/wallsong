@@ -556,6 +556,21 @@ export function Shelf({ settings, workArea, open, setOpen, onToast }: Props) {
       host?.style.removeProperty("--sh-cut");
     };
   }, []);
+  // The player bar lines up with the shelf: the shelf is at least the bar's width (shelf.css), and
+  // if its items need more, the bar takes the shelf's width (--shelf-w, videoUi.css).
+  useLayoutEffect(() => {
+    const el = shelfRef.current;
+    const host = el?.parentElement;
+    if (!el || !host) return;
+    const measure = () => host.style.setProperty("--shelf-w", `${el.getBoundingClientRect().width}px`);
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => {
+      ro.disconnect();
+      host.style.removeProperty("--shelf-w");
+    };
+  }, []);
 
   return (
     <>

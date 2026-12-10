@@ -331,6 +331,24 @@ pub fn restore(reason: &str) -> bool {
     restore_locked(reason)
 }
 
+/// Your own wallpaper on the screen around `rect`, as Windows shows it without Wallsong: the
+/// picture's path (empty for a plain colour), its position (DESKTOP_WALLPAPER_POSITION) and the
+/// background colour (COLORREF). Read from the backup while one exists (the screen itself is
+/// black then), else from Windows as it is now. For the curtain (curtain.rs).
+pub fn original(rect: Rect) -> Option<(String, i32, u32)> {
+    let saved = match read_backup() {
+        Some(b) => b,
+        None => with_wallpaper(|w| unsafe { read_state(w) }).ok()?,
+    };
+    let (cx, cy) = (rect.x + rect.width / 2, rect.y + rect.height / 2);
+    let screen = saved
+        .screens
+        .iter()
+        .find(|s| cx >= s.rect[0] && cx < s.rect[2] && cy >= s.rect[1] && cy < s.rect[3])
+        .or_else(|| saved.screens.first());
+    Some((screen.map(|s| s.path.clone()).unwrap_or_default(), saved.position, saved.background))
+}
+
 /// The icon guard, once Wallsong process `pid` is gone: restores the wallpaper it saved
 /// (a newer Wallsong that already took over has its own backup, which is left alone).
 pub fn restore_after_exit(pid: u32) {

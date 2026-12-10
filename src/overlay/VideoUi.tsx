@@ -309,7 +309,8 @@ export const VideoBar = memo(function VideoBar(p: VideoBarProps) {
             <Icon name={like.liked ? "heartFill" : "heart"} />
           </button>
         )}
-        <button className="vu-ib pop-trigger" onClick={(e) => p.onPopover("more", e.currentTarget)} disabled={!track} title="More">
+        {/* Always on: besides the song's items, its menu has Clean view and Quit Wallsong. */}
+        <button className="vu-ib pop-trigger" onClick={(e) => p.onPopover("more", e.currentTarget)} title="More">
           <Icon name="more" />
         </button>
         <button

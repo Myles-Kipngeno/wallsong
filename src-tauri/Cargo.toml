@@ -70,6 +70,8 @@ windows = { version = "0.61", features = [
   "Win32_System_Com_StructuredStorage",
   # Connect Spotify: SHA-256 and random bytes for the PKCE sign-in (BCrypt).
   "Win32_Security_Cryptography",
+  # Ctrl+Alt+H / Ctrl+Alt+Q from anywhere (RegisterHotKey) and the double-click time.
+  "Win32_UI_Input_KeyboardAndMouse",
 ] }
 
 [profile.release]

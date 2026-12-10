@@ -24,6 +24,13 @@ html[data-view="overlay"] #root {
   font-size: clamp(12px, 1.25vh, 17px);
   color: #fff;
   user-select: none;
+  transition: opacity var(--ov-fade, 250ms) ease, visibility 0s;
+}
+/* Clean view, start-up and quitting: the whole layer fades away, then hides (Overlay.tsx). */
+.overlay.ov-faded {
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity var(--ov-fade, 250ms) ease, visibility 0s linear var(--ov-fade, 250ms);
 }
 
 /* Rendered only while a menu, popover or card is open: catches one click anywhere
@@ -273,6 +280,10 @@ html[data-view="overlay"] #root {
 }
 .overlay .pop-item:hover { background: var(--hover); }
 .pop-item.danger { color: #ff8a8a; }
+/* A shortcut or tick at the right of an item, and the thin line above Quit. */
+.pop-key { display: inline-flex; margin-left: 2vh; font-size: 0.85em; color: var(--muted); }
+.pop-item.danger .pop-key { color: inherit; opacity: 0.7; }
+.pop-sep { height: 1px; margin: 0.5vh 0.8vh; border: 0; background: var(--line); }
 .source-row.active { background: rgba(255, 255, 255, 0.07); }
 .source-text { display: flex; flex-direction: column; min-width: 0; }
 .source-text small { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 230px; }

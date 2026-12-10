@@ -6,6 +6,8 @@ import { inTauri } from "../lib/native";
 import { usePalette } from "../lib/palette";
 import { saveSettings, useSettings, type DockItem } from "../lib/settings";
 import { useUpdateState } from "../lib/updater";
+import { CLEAN_FADE_MS, readCleanView, writeCleanView } from "../lib/cleanView";
+import { quitWallsong, useOnStage } from "../lib/lifecycle";
 import type { AlbumPage, ArtistPage, MusicItem, SearchResults } from "../lib/types";
 import { AlbumView, ArtistView, SearchView } from "./Browse";
 import { Dock, saveDockItems, type DockPlace } from "./Dock";
@@ -53,6 +55,10 @@ const isPopover = (o: Open): o is PopoverName => POPOVERS.includes(o as PopoverN
 type PopAt = Anchor & { upright: boolean };
 /** A saved "card open" comes back at startup only if a song starts playing within this long. */
 const CARD_RESTORE_MS = 5000;
+/** Menus and popovers close by themselves after this long without a touch (the desktop has no Esc). */
+const MENU_IDLE_MS = 8000;
+/** How long the controls fade in at start-up and out on quit (the curtain's pace, src/ui/Curtain.tsx). */
+const STAGE_FADE_MS = 420;
 
 /**
  * Tells the core where the clickable pieces are (anything marked data-hit), so the
@@ -89,7 +95,9 @@ function useHitRegions(): () => void {
       cancelAnimationFrame(rafId.current);
       rafId.current = null;
     }
+    // Nothing in a faded layer catches the mouse (clean view, start-up, quitting).
     const rects = [...document.querySelectorAll<HTMLElement>("[data-hit]")]
+      .filter((el) => !el.closest(".ov-faded"))
       .map((el) => el.getBoundingClientRect())
       .filter((r) => r.width > 0 && r.height > 0)
       .map((r) => [Math.floor(r.left), Math.floor(r.top), Math.ceil(r.width), Math.ceil(r.height)]);
@@ -199,6 +207,19 @@ export default function Overlay() {
   // Book style's paper page is up (not over a video): the player bar's pieces turn light with
   // dark ink. The wallpaper says when (usePaperAnnounce in src/wallpaper/Wallpaper.tsx).
   const paper = usePaperStage();
+  // Clean view: the whole layer fades away, leaving the lyrics or the video (src/lib/cleanView.ts).
+  // Everything that switches it comes here; the wallpapers follow the "clean-view" announcement.
+  const [clean, setClean] = useState(readCleanView);
+  const cleanRef = useRef(clean);
+  cleanRef.current = clean;
+  const setCleanView = useCallback((next: boolean) => {
+    writeCleanView(next);
+    setClean(next);
+    send("clean-view", next);
+    void call("clean_view_changed", { on: next }).catch(() => {});
+  }, []);
+  // Not before the wallpaper has faded in at start-up, nor while Wallsong fades out.
+  const onStage = useOnStage();
   const [query, setQuery] = useState("");
   const [suggestions, setSuggestions] = useState<string[]>([]);
   const [results, setResults] = useState<SearchResults | null>(null);
@@ -236,7 +257,7 @@ export default function Overlay() {
       : open === "list"
         ? !collapsed
         : open === "more"
-          ? !!ws?.track
+          ? true
           : open === "desktop"
             ? dockMode
             : open === "addTile"
@@ -270,26 +291,31 @@ export default function Overlay() {
   // next click, and after closing, clicks must reach the desktop again at once.
   useLayoutEffect(() => {
     reportNow();
-  }, [open, stack, anythingOpen, editing, reportNow]);
+  }, [open, stack, anythingOpen, editing, clean, onStage, reportNow]);
 
   const collapsedRef = useRef(collapsed);
   collapsedRef.current = collapsed;
   const barModeRef = useRef(barMode);
   barModeRef.current = barMode;
   const openSearch = useCallback(() => {
-    // Collapsed to just the bar: Ctrl+Alt+Space (or search) brings everything back.
+    // Collapsed to just the bar, or clean view: Ctrl+Alt+Space (or search) brings everything back.
     if (collapsedRef.current) void saveSettings({ controls: { listCollapsed: false } });
+    if (cleanRef.current) setCleanView(false);
     setOpen(null);
     setStack((s) => (s[s.length - 1]?.kind === "search" ? s : [{ kind: "search" }]));
     requestAnimationFrame(() => {
       input.current?.focus();
       input.current?.select();
     });
-  }, []);
-  const openSettings = useCallback((section?: string) => {
-    setOpen(null);
-    setStack([{ kind: "settings", section }]);
-  }, []);
+  }, [setCleanView]);
+  const openSettings = useCallback(
+    (section?: string) => {
+      if (cleanRef.current) setCleanView(false);
+      setOpen(null);
+      setStack([{ kind: "settings", section }]);
+    },
+    [setCleanView],
+  );
 
   // Tray menu and Ctrl+Alt+Space.
   useEffect(() => {
@@ -304,6 +330,46 @@ export default function Overlay() {
       offs.forEach((o) => o());
     };
   }, [openSearch, openSettings]);
+
+  // Clean view: the tray item and Ctrl+Alt+H switch it; a double-click on the bare desktop brings
+  // the controls back. The core gets the starting state (tray tick, double-click watch).
+  useEffect(() => {
+    void call("clean_view_changed", { on: cleanRef.current }).catch(() => {});
+    const offs: Array<() => void> = [];
+    let disposed = false;
+    const keep = (u: () => void) => (disposed ? u() : offs.push(u));
+    on("toggle-clean-view", () => setCleanView(!cleanRef.current)).then(keep);
+    on("show-controls", () => setCleanView(false)).then(keep);
+    return () => {
+      disposed = true;
+      offs.forEach((o) => o());
+    };
+  }, [setCleanView]);
+  // Going clean folds away whatever was open.
+  useEffect(() => {
+    if (clean) closeAll();
+  }, [clean, closeAll]);
+
+  // Menus close on a press outside Wallsong's pieces ("wallsong:outside-press", from the scrim),
+  // on any other press (onPointerDownCapture below), and after MENU_IDLE_MS untouched.
+  const menuOpen = open !== null && open !== "suggestions" && open !== "desktop" && open !== "addTile" && open !== "shelf";
+  useEffect(() => {
+    if (!menuOpen) return;
+    let idle = window.setTimeout(() => setOpen(null), MENU_IDLE_MS);
+    const touched = () => {
+      window.clearTimeout(idle);
+      idle = window.setTimeout(() => setOpen(null), MENU_IDLE_MS);
+    };
+    const outside = () => setOpen(null);
+    const events = ["pointermove", "pointerdown", "wheel", "keydown"] as const;
+    events.forEach((e) => window.addEventListener(e, touched, { passive: true }));
+    window.addEventListener("wallsong:outside-press", outside);
+    return () => {
+      window.clearTimeout(idle);
+      events.forEach((e) => window.removeEventListener(e, touched));
+      window.removeEventListener("wallsong:outside-press", outside);
+    };
+  }, [menuOpen, open]);
 
   // Esc closes a menu, then leaves Edit Dock, then goes back, then closes the card.
   // Switching to another app folds everything away.
@@ -658,160 +724,241 @@ export default function Overlay() {
     ...(withShelf ? { "--bar-bottom": `${shelfTop - SHELF.barGap}px` } : {}),
   } as CSSProperties;
 
+  const faded = clean || !onStage;
+  // Clean view fades at its own pace both ways; start-up and quitting at the curtain's.
+  const fade = useRef({ clean, onStage, ms: STAGE_FADE_MS });
+  if (fade.current.clean !== clean) fade.current = { clean, onStage, ms: CLEAN_FADE_MS };
+  else if (fade.current.onStage !== onStage) fade.current = { clean, onStage, ms: STAGE_FADE_MS };
+  const appMenu = { cleanView: clean, onCleanView: () => setCleanView(!clean), onQuit: quitWallsong };
+
   return (
-    <div
-      className={`overlay${view ? " busy" : ""}${dockMode ? " dock-mode" : " vu"}${paper ? " paper" : ""}`}
-      style={style}
-      // A click on another Wallsong piece closes an open menu, like any app's menus.
-      onPointerDownCapture={(e) => {
-        if (open && !(e.target as Element).closest(KEEPS_OPEN)) setOpen(null);
-      }}
-      // Wallsong has its own right-click menus; never the browser's.
-      onContextMenu={(e) => {
-        if (!(e.target as Element).closest("input")) e.preventDefault();
-      }}
-    >
-      {/* While anything is open the whole screen belongs to Wallsong: one click outside closes it
-          and doesn't fall through to the desktop. Nothing open, no scrim: clicks pass through again. */}
-      {anythingOpen && <div className="scrim" data-hit onPointerDown={closeAll} />}
+    <>
+      <div
+        className={`overlay${view ? " busy" : ""}${dockMode ? " dock-mode" : " vu"}${paper ? " paper" : ""}${faded ? " ov-faded" : ""}`}
+        style={{ ...style, "--ov-fade": `${fade.current.ms}ms` } as CSSProperties}
+        // A click on another Wallsong piece closes an open menu, like any app's menus.
+        onPointerDownCapture={(e) => {
+          if (open && !(e.target as Element).closest(KEEPS_OPEN)) setOpen(null);
+        }}
+        // Wallsong has its own right-click menus; never the browser's.
+        onContextMenu={(e) => {
+          if (!(e.target as Element).closest("input")) e.preventDefault();
+        }}
+      >
+        {/* While anything is open the whole screen belongs to Wallsong: one click outside closes it
+            and doesn't fall through to the desktop. Nothing open, no scrim: clicks pass through again. */}
+        {anythingOpen && (
+          <div
+            className="scrim"
+            data-hit
+            onPointerDown={() => {
+              window.dispatchEvent(new Event("wallsong:outside-press"));
+              closeAll();
+            }}
+          />
+        )}
 
-      {!collapsed &&
-        (barMode ? (
-          <SongList ws={ws} settings={settings} open={open} setOpen={setOpen} />
-        ) : (
-          <ContinuePlaying ws={ws} settings={settings} sessions={sessions} open={open} setOpen={setOpen} />
-        ))}
+        {!collapsed &&
+          (barMode ? (
+            <SongList ws={ws} settings={settings} open={open} setOpen={setOpen} />
+          ) : (
+            <ContinuePlaying ws={ws} settings={settings} sessions={sessions} open={open} setOpen={setOpen} />
+          ))}
 
-      {!barMode && !view && <NowStarting ws={ws} />}
+        {!barMode && !view && <NowStarting ws={ws} />}
 
-      {barMode && view?.kind === "search" && !collapsed && (
-        <SearchCard results={results} searching={searching} error={searchError} leaving={leaving} onPick={pickResult} />
-      )}
-      {barMode && starting && !collapsed && <StartingCard key={starting.key} starting={starting} ws={ws} onDone={() => setStarting(null)} />}
-      {flyer && <Flyer flyer={flyer} />}
+        {barMode && view?.kind === "search" && !collapsed && (
+          <SearchCard results={results} searching={searching} error={searchError} leaving={leaving} onPick={pickResult} />
+        )}
+        {barMode && starting && !collapsed && <StartingCard key={starting.key} starting={starting} ws={ws} onDone={() => setStarting(null)} />}
+        {flyer && <Flyer flyer={flyer} />}
 
-      {view && !(barMode && view.kind === "search") && (
-        <section className={`card card-${view.kind}`} data-hit key={view.kind === "artist" || view.kind === "album" ? view.browseId : view.kind}>
-          <header className="card-head">
-            {stack.length > 1 && (
-              <button className="ib" onClick={back} title="Back (Esc)">
-                <Icon name="back" size={16} />
+        {view && !(barMode && view.kind === "search") && (
+          <section className={`card card-${view.kind}`} data-hit key={view.kind === "artist" || view.kind === "album" ? view.browseId : view.kind}>
+            <header className="card-head">
+              {stack.length > 1 && (
+                <button className="ib" onClick={back} title="Back (Esc)">
+                  <Icon name="back" size={16} />
+                </button>
+              )}
+              <span className="card-title">{title}</span>
+              <button className="ib" onClick={close} title="Close">
+                <Icon name="close" size={16} />
               </button>
-            )}
-            <span className="card-title">{title}</span>
-            <button className="ib" onClick={close} title="Close">
-              <Icon name="close" size={16} />
-            </button>
-          </header>
-          <div className="card-body">
-            {view.kind === "search" && <SearchView query={query} results={results} searching={searching} error={searchError} actions={{ open: openItem }} />}
-            {view.kind === "artist" && <ArtistView page={artist.page} loading={artist.loading} error={artist.error} actions={{ open: openItem }} />}
-            {view.kind === "album" && <AlbumView page={album.page} loading={album.loading} error={album.error} />}
-            {view.kind === "settings" && (
-              <SettingsPanel
-                settings={settings}
-                section={view.section}
-                ws={ws}
-                c1={c1}
-                updateState={updateState}
-                onEditDock={() => {
-                  close();
-                  if (dockMode) setEditing(true);
+            </header>
+            <div className="card-body">
+              {view.kind === "search" && <SearchView query={query} results={results} searching={searching} error={searchError} actions={{ open: openItem }} />}
+              {view.kind === "artist" && <ArtistView page={artist.page} loading={artist.loading} error={artist.error} actions={{ open: openItem }} />}
+              {view.kind === "album" && <AlbumView page={album.page} loading={album.loading} error={album.error} />}
+              {view.kind === "settings" && (
+                <SettingsPanel
+                  settings={settings}
+                  section={view.section}
+                  ws={ws}
+                  c1={c1}
+                  updateState={updateState}
+                  onEditDock={() => {
+                    close();
+                    if (dockMode) setEditing(true);
+                  }}
+                />
+              )}
+            </div>
+          </section>
+        )}
+
+        {withShelf && <Shelf settings={settings} workArea={workArea} open={open} setOpen={setOpen} onToast={showToast} />}
+
+        {(toast || ws?.notice) && <div className="toast">{toast ?? ws?.notice}</div>}
+
+        {dockMode ? (
+          <Dock
+            ws={ws}
+            settings={settings}
+            sessions={sessions}
+            place={dockPlace}
+            open={open}
+            setOpen={setOpen}
+            editing={editing}
+            setEditing={(on) => {
+              setEditing(on);
+              if (!on) setOpen((o) => (o === "addTile" ? null : o));
+            }}
+            iconRow={<IconRow {...rowProps} />}
+            onOpenPlayer={openPlayer}
+            onPlayerMenu={(x, y) => showMenu("playerMenu", x, y)}
+            onDockMenu={(x, y) => showMenu("dockMenu", x, y)}
+            onPinMenu={(pin, x, y) => showMenu("pinMenu", x, y, pin)}
+            onOpenSearch={openSearch}
+            onOpenSettings={(section) => openSettings(section)}
+            onControlsPopover={toggleTilePopover}
+          />
+        ) : (
+          <VideoBar
+            ws={ws}
+            settings={settings}
+            sessions={sessions}
+            open={open}
+            setOpen={setOpen}
+            collapsed={collapsed}
+            onCollapse={rowProps.onCollapse}
+            searchOpen={searchOpen}
+            query={query}
+            onQuery={setQuery}
+            onSubmit={() => runSearch(query)}
+            onOpenSearch={rowProps.onOpenSearch}
+            onOpenSettings={rowProps.onOpenSettings}
+            inputRef={input}
+            onPopover={(name, at) => openPopoverAt(name, at)}
+            onOpenPlayer={openPlayer}
+          />
+        )}
+        {barMode && open === "source" && <SourceMenu settings={settings} sessions={sessions} onPick={pickSource} />}
+
+        {cardShown && !miniWanted && (
+          <FloatingPlayer
+            ws={ws}
+            settings={settings}
+            lyric={lyric}
+            c1={c1}
+            workArea={workArea}
+            from={playerFrom}
+            onMenu={(x, y) => showMenu("playerMenu", x, y)}
+            onPopover={(name, at) => openPopoverAt(name, at)}
+            onExpand={() => ws?.track?.artists[0] && goToArtist(ws.track.artists[0])}
+            onSearch={openSearch}
+          />
+        )}
+
+        {menuAt && (open === "dockMenu" || open === "pinMenu") && <ContextMenu x={menuAt.x} y={menuAt.y} entries={menuEntries()} onClose={() => setOpen(null)} />}
+        {menuAt && open === "playerMenu" && <ContextMenu x={menuAt.x} y={menuAt.y} entries={playerEntries()} onClose={() => setOpen(null)} />}
+
+        {popAnchor && isPopover(open) && (
+          <Floating anchor={popAnchor}>
+            {open === "source" && !barMode && <SourcePopover settings={settings} sessions={sessions} />}
+            {open === "sleep" && <SleepPopover ws={ws} onDone={() => setOpen(null)} />}
+            {open === "timing" && <TimingPopover ws={ws} />}
+            {open === "volume" && <VolumePopover ws={ws} vertical={popAnchor.upright} />}
+            {open === "more" && (
+              <MorePopover
+                track={ws?.track ?? null}
+                item={ws?.item ?? null}
+                app={appMenu}
+                onGoToArtist={goToArtist}
+                onGoToAlbum={goToAlbum}
+                onSearch={(q) => {
+                  setQuery(q);
+                  openSearch();
                 }}
+                onDone={() => setOpen(null)}
+                onTiming={() => setOpen("timing")}
               />
             )}
-          </div>
-        </section>
-      )}
+          </Floating>
+        )}
+      </div>
+      {clean && onStage && <ShowControlsPill paper={paper} bottom={Math.max(0, window.innerHeight - (wy + wh))} onShow={() => setCleanView(false)} />}
+    </>
+  );
+}
 
-      {withShelf && <Shelf settings={settings} workArea={workArea} open={open} setOpen={setOpen} onToast={showToast} />}
+/** Clean view's way back: the pill shows when the mouse rests this long near the bottom centre... */
+const PILL_REST_MS = 600;
+/** ...and hides this long after it leaves. */
+const PILL_LINGER_MS = 2000;
+const PILL_POLL_MS = 150;
 
-      {(toast || ws?.notice) && <div className="toast">{toast ?? ws?.notice}</div>}
-
-      {dockMode ? (
-        <Dock
-          ws={ws}
-          settings={settings}
-          sessions={sessions}
-          place={dockPlace}
-          open={open}
-          setOpen={setOpen}
-          editing={editing}
-          setEditing={(on) => {
-            setEditing(on);
-            if (!on) setOpen((o) => (o === "addTile" ? null : o));
-          }}
-          iconRow={<IconRow {...rowProps} />}
-          onOpenPlayer={openPlayer}
-          onPlayerMenu={(x, y) => showMenu("playerMenu", x, y)}
-          onDockMenu={(x, y) => showMenu("dockMenu", x, y)}
-          onPinMenu={(pin, x, y) => showMenu("pinMenu", x, y, pin)}
-          onOpenSearch={openSearch}
-          onOpenSettings={(section) => openSettings(section)}
-          onControlsPopover={toggleTilePopover}
-        />
-      ) : (
-        <VideoBar
-          ws={ws}
-          settings={settings}
-          sessions={sessions}
-          open={open}
-          setOpen={setOpen}
-          collapsed={collapsed}
-          onCollapse={rowProps.onCollapse}
-          searchOpen={searchOpen}
-          query={query}
-          onQuery={setQuery}
-          onSubmit={() => runSearch(query)}
-          onOpenSearch={rowProps.onOpenSearch}
-          onOpenSettings={rowProps.onOpenSettings}
-          inputRef={input}
-          onPopover={(name, at) => openPopoverAt(name, at)}
-          onOpenPlayer={openPlayer}
-        />
-      )}
-      {barMode && open === "source" && <SourceMenu settings={settings} sessions={sessions} onPick={pickSource} />}
-
-      {cardShown && !miniWanted && (
-        <FloatingPlayer
-          ws={ws}
-          settings={settings}
-          lyric={lyric}
-          c1={c1}
-          workArea={workArea}
-          from={playerFrom}
-          onMenu={(x, y) => showMenu("playerMenu", x, y)}
-          onPopover={(name, at) => openPopoverAt(name, at)}
-          onExpand={() => ws?.track?.artists[0] && goToArtist(ws.track.artists[0])}
-          onSearch={openSearch}
-        />
-      )}
-
-      {menuAt && (open === "dockMenu" || open === "pinMenu") && <ContextMenu x={menuAt.x} y={menuAt.y} entries={menuEntries()} onClose={() => setOpen(null)} />}
-      {menuAt && open === "playerMenu" && <ContextMenu x={menuAt.x} y={menuAt.y} entries={playerEntries()} onClose={() => setOpen(null)} />}
-
-      {popAnchor && isPopover(open) && (
-        <Floating anchor={popAnchor}>
-          {open === "source" && !barMode && <SourcePopover settings={settings} sessions={sessions} />}
-          {open === "sleep" && <SleepPopover ws={ws} onDone={() => setOpen(null)} />}
-          {open === "timing" && <TimingPopover ws={ws} />}
-          {open === "volume" && <VolumePopover ws={ws} vertical={popAnchor.upright} />}
-          {open === "more" && ws?.track && (
-            <MorePopover
-              track={ws.track}
-              item={ws.item}
-              onGoToArtist={goToArtist}
-              onGoToAlbum={goToAlbum}
-              onSearch={(q) => {
-                setQuery(q);
-                openSearch();
-              }}
-              onDone={() => setOpen(null)}
-              onTiming={() => setOpen("timing")}
-            />
-          )}
-        </Floating>
-      )}
+/**
+ * "Show controls", at the bottom centre while clean view is on: it appears when the mouse rests
+ * in the bottom 14% of the screen, in the middle 40% of its width. The layer doesn't see the mouse
+ * there (it lets clicks through to the desktop), so the core reports where it is.
+ */
+function ShowControlsPill({ paper, bottom, onShow }: { paper: boolean; bottom: number; onShow: () => void }) {
+  const [shown, setShown] = useState(false);
+  const pill = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    let mouse: [number, number] | null = null;
+    const track = (e: PointerEvent) => (mouse = [e.clientX, e.clientY]);
+    if (!inTauri) window.addEventListener("pointermove", track);
+    let since: number | null = null;
+    let left: number | null = null;
+    let alive = true;
+    const tick = async () => {
+      const p = inTauri ? await call<[number, number] | null>("cursor_in_window").catch(() => null) : mouse;
+      if (!alive) return;
+      const [w, h] = [window.innerWidth, window.innerHeight];
+      const r = pill.current?.getBoundingClientRect();
+      const near = !!p && ((p[1] >= 0.86 * h && p[1] <= h && Math.abs(p[0] - w / 2) <= 0.2 * w) || (!!r && p[0] >= r.left && p[0] <= r.right && p[1] >= r.top && p[1] <= r.bottom));
+      const now = performance.now();
+      if (near) {
+        left = null;
+        since ??= now;
+        if (now - since >= PILL_REST_MS) setShown(true);
+      } else {
+        since = null;
+        left ??= now;
+        if (now - left >= PILL_LINGER_MS) setShown(false);
+      }
+    };
+    const id = window.setInterval(() => void tick(), PILL_POLL_MS);
+    return () => {
+      alive = false;
+      window.clearInterval(id);
+      window.removeEventListener("pointermove", track);
+    };
+  }, []);
+  return (
+    <div className={`clean-layer${paper ? " paper" : ""}`}>
+      <button
+        ref={pill}
+        className={`clean-pill vu-glass${shown ? " on" : ""}`}
+        style={{ bottom: bottom + 24 }}
+        data-hit={shown ? true : undefined}
+        tabIndex={shown ? 0 : -1}
+        onClick={onShow}
+      >
+        Show controls
+      </button>
     </div>
   );
 }

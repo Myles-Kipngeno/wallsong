@@ -27,6 +27,12 @@ mod ytmusic;
 
 #[cfg(windows)]
 mod audio;
+/// The curtain's picture: your own Windows wallpaper (src/ui/Curtain.tsx).
+#[cfg(windows)]
+mod curtain;
+/// Ctrl+Alt+H, Ctrl+Alt+Q and clean view's double-click on the desktop.
+#[cfg(windows)]
+mod hotkeys;
 /// Public so main.rs can run the icon guard (`wallsong.exe --icon-guard <pid>`).
 #[cfg(windows)]
 pub mod desktop;
@@ -52,13 +58,13 @@ mod spotify;
 mod volume;
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 use serde::Serialize;
 use serde_json::{json, Value};
-use tauri::menu::{Menu, MenuItem};
+use tauri::menu::{CheckMenuItem, Menu, MenuItem};
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Emitter, Manager, Monitor, PhysicalPosition, PhysicalSize, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent, Wry};
 
@@ -102,6 +108,29 @@ static HIDE_ICONS: AtomicBool = AtomicBool::new(false);
 static ICONS_LOCK: Mutex<()> = Mutex::new(());
 /// How often the hidden icons are hidden again (Explorer re-shows them after F5 or a restart).
 const ICONS_KEEPER_INTERVAL: Duration = Duration::from_secs(3);
+
+/// The main wallpaper window's life. It starts hidden, in place behind the icons, while its page
+/// paints the curtain (a picture of your own wallpaper); `frontend_ready` shows it, so the
+/// hand-over from the plain desktop can't flash. Leaving: the page fades back to the curtain,
+/// then Wallsong exits (`graceful_quit`). The desktop repairs only run while it's shown, so
+/// nothing shows the window early or brings it back while Wallsong goes.
+static STAGE: AtomicU8 = AtomicU8::new(STAGE_WAITING);
+const STAGE_WAITING: u8 = 0;
+const STAGE_SHOWN: u8 = 1;
+const STAGE_LEAVING: u8 = 2;
+/// Shows the wallpaper anyway if its page never says it's ready.
+const REVEAL_TIMEOUT: Duration = Duration::from_secs(3);
+/// Quitting or updating: how long the page gets to fade to the curtain before Wallsong goes on anyway.
+const CURTAIN_TIMEOUT: Duration = Duration::from_millis(900);
+/// A quit has started (every way out runs it once).
+static QUITTING: AtomicBool = AtomicBool::new(false);
+/// The quit has done its clean-up: the next exit request goes through.
+static EXIT_READY: AtomicBool = AtomicBool::new(false);
+/// The page's curtain has faded in (it calls `finish_exit`).
+static CURTAIN_CLOSED: AtomicBool = AtomicBool::new(false);
+
+/// The tray's "Clean view" item, ticked to match the controls (they own the setting).
+struct CleanViewMenuItem(CheckMenuItem<Wry>);
 
 /// The tray's "Desktop icons: ..." item, relabelled when the setting changes.
 struct IconsMenuItem(MenuItem<Wry>);
@@ -773,6 +802,10 @@ fn request_relayer(reason: &'static str) {
 /// Checks every wallpaper window and repairs what drifted (does nothing when all is right).
 #[cfg(windows)]
 fn relayer_all(app: &AppHandle, reason: &str) {
+    // Not before the wallpaper is shown (a repair would show it early), nor while Wallsong goes.
+    if STAGE.load(Ordering::SeqCst) != STAGE_SHOWN {
+        return;
+    }
     for (win, rect) in wallpaper_windows(app) {
         match desktop::relayer(&win, rect) {
             Ok(Some(did)) => diag::log(format!("relayer {} ({reason}): {did}", win.label())),
@@ -821,6 +854,10 @@ fn on_desktop_event(e: desktop_watch::Event) {
     diag::log(format!("event {}", describe_event(&e)));
     match e {
         EndSession => {
+            // The page fades to your wallpaper; the clean-up below can't wait for it.
+            if let Some(app) = APP.get() {
+                let _ = app.emit("app-will-exit", ());
+            }
             apply_icons(false);
             wallpaper_backup::restore("Windows is shutting down or logging off");
             icon_layout::restore("Windows is shutting down or logging off");
@@ -859,6 +896,9 @@ fn start_desktop_watchdog(app: AppHandle) {
                 windows = wallpaper_windows(&app);
             }
             checked = checked.wrapping_add(1);
+            if STAGE.load(Ordering::SeqCst) != STAGE_SHOWN {
+                continue;
+            }
             for (win, rect) in &windows {
                 let h = desktop::health(win, *rect);
                 if diag::enabled() && last.get(win.label()) != Some(&h.summary) {
@@ -953,12 +993,18 @@ fn desktop_log(window: WebviewWindow, line: String) {
 // ---------- tray and hotkey ----------
 
 pub(crate) fn prepare_for_exit(app: &AppHandle) {
+    STAGE.store(STAGE_LEAVING, Ordering::SeqCst);
+    #[cfg(windows)]
+    hotkeys::stop();
     // Desktop icons come back before anything else.
     apply_icons(false);
-    // Your wallpaper goes back while Wallsong still covers the screen, so it's already
-    // painted underneath when the windows go.
+    // Your wallpaper goes back while Wallsong still covers the screen (showing the same picture
+    // on its curtain), so it's already painted underneath when the windows go.
     #[cfg(windows)]
-    wallpaper_backup::restore("Wallsong is quitting");
+    if wallpaper_backup::restore("Wallsong is quitting") {
+        // Explorer paints it a moment after the call returns.
+        std::thread::sleep(Duration::from_millis(200));
+    }
     // Your own icon layout, exactly as it was.
     #[cfg(windows)]
     icon_layout::restore("Wallsong is quitting");
@@ -968,9 +1014,73 @@ pub(crate) fn prepare_for_exit(app: &AppHandle) {
     }
 }
 
-fn quit(app: &AppHandle) {
+/// Every way out: the tray, the "…" menu, Settings, Ctrl+Alt+Q and closing the app. The page fades
+/// to the curtain and calls `finish_exit`; if it doesn't within CURTAIN_TIMEOUT, Wallsong goes anyway.
+pub(crate) fn graceful_quit(app: &AppHandle) {
+    if QUITTING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    CURTAIN_CLOSED.store(false, Ordering::SeqCst);
+    let _ = app.emit("app-will-exit", ());
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(CURTAIN_TIMEOUT);
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || exit_now(&handle));
+    });
+}
+
+/// The quit's clean-up and exit (once): hotkeys and mouse watch off, desktop icons, wallpaper and
+/// icon layout back, windows hidden, then out.
+fn exit_now(app: &AppHandle) {
+    if EXIT_READY.swap(true, Ordering::SeqCst) {
+        return;
+    }
     prepare_for_exit(app);
     app.exit(0);
+}
+
+/// Updating: the page fades to the curtain first (or CURTAIN_TIMEOUT passes), then the installer runs.
+pub(crate) async fn curtain_down(app: &AppHandle) {
+    CURTAIN_CLOSED.store(false, Ordering::SeqCst);
+    let _ = app.emit("app-will-exit", ());
+    let started = std::time::Instant::now();
+    while !CURTAIN_CLOSED.load(Ordering::SeqCst) && started.elapsed() < CURTAIN_TIMEOUT {
+        let _ = tauri::async_runtime::spawn_blocking(|| std::thread::sleep(Duration::from_millis(30))).await;
+    }
+}
+
+/// The update didn't start after all: Wallsong fades back in.
+pub(crate) fn curtain_up(app: &AppHandle) {
+    let _ = app.emit("app-stays", ());
+}
+
+/// Shows the main wallpaper (once), behind the icons where start-up put it, then takes the
+/// Windows wallpaper over. Runs on the main thread (showing goes through Tauri there).
+fn reveal_wallpaper(app: &AppHandle) {
+    if STAGE.compare_exchange(STAGE_WAITING, STAGE_SHOWN, Ordering::SeqCst, Ordering::SeqCst).is_err() {
+        return;
+    }
+    let Some(window) = app.get_webview_window("wallpaper") else { return };
+    #[cfg(windows)]
+    {
+        if let Some(main) = monitors(app).0.or_else(|| monitors(app).1.into_iter().next()) {
+            if let Err(e) = desktop::reveal(&window, rect_of(&main)) {
+                log::warn!("couldn't show the wallpaper: {e}");
+            }
+        }
+        // Wallsong covers the screens now: save your Windows wallpaper and make it black where
+        // Wallsong covers it. The icon guard puts it back if this process is ended.
+        let covers: Vec<desktop::Rect> = wallpaper_windows(app).into_iter().map(|(_, r)| r).collect();
+        std::thread::spawn(move || wallpaper_backup::take_over(&covers));
+        request_relayer("wallpaper shown");
+    }
+    #[cfg(not(windows))]
+    let _ = window.show();
+}
+
+fn quit(app: &AppHandle) {
+    graceful_quit(app);
 }
 
 fn build_tray(app: &tauri::App, initial: &Value) -> tauri::Result<()> {
@@ -987,11 +1097,14 @@ fn build_tray(app: &tauri::App, initial: &Value) -> tauri::Result<()> {
     #[cfg(not(windows))]
     let spotify_label = "Connect Spotify...";
     let spotify_item = MenuItem::with_id(app, "spotify", spotify_label, cfg!(windows), None::<&str>)?;
-    let quit_item = MenuItem::with_id(app, "quit", "Quit Wallsong", true, None::<&str>)?;
+    // Ticked by the controls once they know (the setting lives with them).
+    let clean_view = CheckMenuItem::with_id(app, "cleanView", "Clean view (Ctrl+Alt+H)", true, false, None::<&str>)?;
+    let quit_item = MenuItem::with_id(app, "quit", "Quit Wallsong (Ctrl+Alt+Q)", true, None::<&str>)?;
     let menu = Menu::with_items(
         app,
-        &[&search, &settings, &updates, &toggle, &icons, &restore_icons, &devtools, &lyric_style, &spotify_item, &quit_item],
+        &[&search, &settings, &updates, &toggle, &clean_view, &icons, &restore_icons, &devtools, &lyric_style, &spotify_item, &quit_item],
     )?;
+    app.manage(CleanViewMenuItem(clean_view));
     app.manage(IconsMenuItem(icons));
     app.manage(LyricStyleMenuItem(lyric_style));
     app.manage(SpotifyMenuItem(spotify_item));
@@ -1062,7 +1175,11 @@ fn build_tray(app: &tauri::App, initial: &Value) -> tauri::Result<()> {
                     spotify::connect(app);
                 }
             }
-            "quit" => quit(app),
+            // The controls switch it and tick the item to match (clean_view_changed).
+            "cleanView" => {
+                let _ = app.emit_to("overlay", "toggle-clean-view", ());
+            }
+            "quit" => graceful_quit(app),
             _ => {}
         });
     if let Some(icon) = app.default_window_icon() {
@@ -1070,6 +1187,38 @@ fn build_tray(app: &tauri::App, initial: &Value) -> tauri::Result<()> {
     }
     tray.build(app)?;
     Ok(())
+}
+
+/// Ctrl+Alt+H and Ctrl+Alt+Q (hotkeys.rs). One taken by another app is named in the tray's tooltip.
+#[cfg(windows)]
+fn start_hotkeys(app: &AppHandle) {
+    let handle = app.clone();
+    let taken = hotkeys::start(move |action| match action {
+        hotkeys::Action::CleanView => {
+            let _ = handle.emit_to("overlay", "toggle-clean-view", ());
+        }
+        hotkeys::Action::Quit => graceful_quit(&handle),
+        hotkeys::Action::DoubleClick(x, y) => {
+            // Off the hotkey thread: reading the icons takes a moment.
+            let app = handle.clone();
+            std::thread::spawn(move || {
+                let on_control = HIT_REGIONS
+                    .lock()
+                    .map(|r| r.iter().any(|(l, t, w, h)| (x as f64) >= *l && (x as f64) < l + w && (y as f64) >= *t && (y as f64) < t + h))
+                    .unwrap_or(true);
+                let ours: Vec<WebviewWindow> = ["wallpaper", "overlay"].iter().filter_map(|l| app.get_webview_window(l)).collect();
+                if !on_control && desktop::empty_desktop_at(x, y, &ours.iter().collect::<Vec<_>>()) {
+                    let _ = app.emit_to("overlay", "show-controls", ());
+                }
+            });
+        }
+    });
+    if !taken.is_empty() {
+        let tip = format!("Wallsong ({} in use by another app)", taken.join(" and "));
+        if let Some(tray) = app.tray_by_id("wallsong") {
+            let _ = tray.set_tooltip(Some(tip));
+        }
+    }
 }
 
 fn register_hotkey(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
@@ -1365,6 +1514,68 @@ fn overlay_regions(window: WebviewWindow, rects: Vec<[f64; 4]>) -> Result<(), St
 #[tauri::command]
 fn open_search(app: AppHandle) {
     show_overlay(&app, "open-search");
+}
+
+// ---------- start, quit, clean view ----------
+
+/// The curtain's picture: your own Windows wallpaper on the main screen (curtain.rs).
+#[cfg(windows)]
+#[tauri::command]
+async fn get_wallpaper(app: AppHandle) -> Result<curtain::WallpaperInfo, String> {
+    let main = monitors(&app).0.or_else(|| monitors(&app).1.into_iter().next()).ok_or("no screen found")?;
+    let rect = rect_of(&main);
+    tauri::async_runtime::spawn_blocking(move || curtain::info(rect)).await.map_err(|e| e.to_string())
+}
+
+#[cfg(not(windows))]
+#[tauri::command]
+fn get_wallpaper() -> Value {
+    json!({ "image": null, "color": "#000000", "fit": "fill" })
+}
+
+/// The wallpaper page has painted its curtain: show the window (it looks exactly like the
+/// desktop), and the page fades Wallsong in. Not async, so it runs on the main thread.
+#[tauri::command]
+fn frontend_ready(app: AppHandle) {
+    reveal_wallpaper(&app);
+}
+
+/// The page's curtain has faded in: quitting, Wallsong exits now; updating, the installer starts.
+#[tauri::command]
+fn finish_exit(app: AppHandle) {
+    CURTAIN_CLOSED.store(true, Ordering::SeqCst);
+    if QUITTING.load(Ordering::SeqCst) {
+        exit_now(&app);
+    }
+}
+
+/// "Quit Wallsong" in the "…" menu and in Settings.
+#[tauri::command]
+fn quit_app(app: AppHandle) {
+    graceful_quit(&app);
+}
+
+/// The controls turned clean view on or off: tick the tray item, and watch for the double-click
+/// on the desktop that brings them back only while it's on.
+#[tauri::command]
+fn clean_view_changed(app: AppHandle, on: bool) {
+    if let Some(item) = app.try_state::<CleanViewMenuItem>() {
+        let _ = item.0.set_checked(on);
+    }
+    #[cfg(windows)]
+    hotkeys::watch_double_clicks(on);
+}
+
+/// The mouse, in the calling window's CSS pixels (clean view's "Show controls" pill).
+#[tauri::command]
+fn cursor_in_window(window: WebviewWindow) -> Option<[f64; 2]> {
+    #[cfg(windows)]
+    let (x, y) = desktop::cursor()?;
+    #[cfg(not(windows))]
+    let (x, y): (i32, i32) = None?;
+    let origin = window.inner_position().ok()?;
+    let scale = window.scale_factor().ok()?;
+    Some([(x - origin.x) as f64 / scale, (y - origin.y) as f64 / scale])
 }
 
 /// The player tells the core when music plays, for keep-awake.
@@ -1707,7 +1918,13 @@ pub fn run() {
             updater::app_update_check,
             updater::app_update_install,
             updater::app_update_popup_close,
-            updater::app_update_popup_fit
+            updater::app_update_popup_fit,
+            get_wallpaper,
+            frontend_ready,
+            finish_exit,
+            quit_app,
+            clean_view_changed,
+            cursor_in_window
         ])
         .setup(|app| {
             let handle = app.handle().clone();
@@ -1736,6 +1953,8 @@ pub fn run() {
             let overlay = app.get_webview_window("overlay").ok_or("the overlay window is missing from tauri.conf.json")?;
             build_tray(app, &initial)?;
             register_hotkey(app)?;
+            #[cfg(windows)]
+            start_hotkeys(&handle);
 
             layout_overlay(&handle, &initial)?;
             #[cfg(windows)]
@@ -1759,7 +1978,11 @@ pub fn run() {
             #[cfg(windows)]
             {
                 let main = monitors(&handle).0.or_else(|| monitors(&handle).1.into_iter().next()).ok_or("no screen found")?;
-                desktop::attach_behind_icons(&wallpaper, rect_of(&main))?;
+                // Your wallpaper, read before Wallsong makes the Windows one black (reveal_wallpaper).
+                let main_rect = rect_of(&main);
+                std::thread::spawn(move || curtain::snapshot(main_rect));
+                // In place behind the icons, but hidden until the page has painted its curtain.
+                desktop::attach_behind_icons_hidden(&wallpaper, main_rect)?;
                 media::start(handle.clone());
                 audio::start(handle.clone());
                 shelf::start_battery_watch(handle.clone());
@@ -1771,20 +1994,26 @@ pub fn run() {
             }
 
             #[cfg(not(windows))]
-            {
-                // Lets you preview the UI on another OS; native features are off.
-                wallpaper.show()?;
-            }
+            let _ = &wallpaper;
+
+            // Shows the wallpaper even if its page never says it's ready (frontend_ready).
+            let reveal_app = handle.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(REVEAL_TIMEOUT);
+                if STAGE.load(Ordering::SeqCst) == STAGE_WAITING {
+                    diag::log("the wallpaper page didn't say it was ready: showing it anyway");
+                    let app = reveal_app.clone();
+                    let _ = reveal_app.run_on_main_thread(move || reveal_wallpaper(&app));
+                }
+            });
 
             apply_settings(&handle, None, &initial);
 
-            // Every wallpaper window is in place: save your Windows wallpaper and make it black
-            // where Wallsong covers it. The icon guard puts it back if this process is ended.
+            // The icon guard puts the icons and wallpaper back if this process is ended. The Windows
+            // wallpaper is taken over once the main wallpaper shows (reveal_wallpaper).
             #[cfg(windows)]
             {
-                let covers: Vec<desktop::Rect> = wallpaper_windows(&handle).into_iter().map(|(_, r)| r).collect();
                 start_icon_guard();
-                std::thread::spawn(move || wallpaper_backup::take_over(&covers));
                 // Windows' desktop icon layout: saved (shelf, hidden) or put back (my layout).
                 icon_layout::start(icon_layout::Mode::from_setting(Some(icons_value(&initial))));
             }
@@ -1795,8 +2024,17 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("Wallsong failed to start");
 
-    app.run(|_app, event| {
-        // Any normal way out (tray Quit, app.exit, the last window closing) shows the icons.
+    app.run(|app, event| {
+        // Closing the app some other way (the last window closing) takes the same graceful path
+        // as Quit: the first request waits for the fade, the one after the clean-up goes through.
+        if let tauri::RunEvent::ExitRequested { api, .. } = &event {
+            if !EXIT_READY.load(Ordering::SeqCst) {
+                api.prevent_exit();
+                graceful_quit(app);
+                return;
+            }
+        }
+        // Any normal way out shows the icons and puts the wallpaper back (again, harmlessly).
         if let tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit = event {
             apply_icons(false);
             #[cfg(windows)]

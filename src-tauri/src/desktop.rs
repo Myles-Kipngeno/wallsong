@@ -25,19 +25,19 @@ use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
 use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoUninitialize, IDispatch, IServiceProvider, CLSCTX_ALL, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::Power::{SetThreadExecutionState, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED};
 use windows::Win32::System::Variant::VARIANT;
-use windows::Win32::Graphics::Gdi::{ClientToScreen, GetMonitorInfoW, MonitorFromRect, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY};
+use windows::Win32::Graphics::Gdi::{ClientToScreen, GetMonitorInfoW, ScreenToClient, MonitorFromRect, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY};
 use windows::Win32::UI::Shell::{
     IShellBrowser, IShellDispatch2, IShellFolderViewDual, IShellView, IShellWindows, SHGetSetSettings, ShellWindows, CSIDL_DESKTOP, SHELLSTATEA,
     SID_STopLevelBrowser, SSF_HIDEICONS, SVGIO_BACKGROUND, SWC_DESKTOP, SWFO_NEEDDISPATCH,
     SHQueryUserNotificationState, QUNS_RUNNING_D3D_FULL_SCREEN,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, FindWindowExW, FindWindowW, GetClassNameW, GetClientRect, GetCursorPos, GetForegroundWindow, GetParent, GetSystemMetrics,
+    EnumWindows, FindWindowExW, FindWindowW, GetAncestor, GetClassNameW, GetClientRect, GetCursorPos, GetForegroundWindow, GetParent, GetSystemMetrics,
     GetWindow, GetWindowLongPtrW, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, IsZoomed, SendMessageTimeoutW,
     SetLayeredWindowAttributes, SetParent, SetWindowLongPtrW, SetWindowPos, ShowWindow, GWLP_HWNDPARENT, GWL_EXSTYLE, GWL_STYLE, GW_CHILD,
     GW_HWNDNEXT, GW_HWNDPREV, HWND_TOP, LWA_ALPHA, SMTO_NORMAL, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SWP_FRAMECHANGED, SWP_NOACTIVATE,
     SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, SW_SHOW, SW_SHOWNA, WS_CHILD, WS_EX_LAYERED, WS_EX_NOREDIRECTIONBITMAP,
-    WS_POPUP,
+    WS_POPUP, WindowFromPoint, GA_ROOT,
 };
 
 /// Undocumented Progman message that creates the WorkerW layer.
@@ -195,6 +195,52 @@ unsafe fn fit_client(ours: HWND, rect: Rect, insert_after: Option<HWND>) -> bool
 ///   (above the system wallpaper `WorkerW`) is required so DWM actually composites WebView2.
 /// - On Windows 10 and Windows 11 <= 23H2, parents into the classic top-level `WorkerW`.
 pub fn attach_behind_icons(window: &WebviewWindow, rect: Rect) -> Result<(), String> {
+    attach(window, rect, true)
+}
+
+/// Like `attach_behind_icons`, but a window that isn't showing yet stays hidden: start-up puts
+/// the main wallpaper in place first and shows it (`reveal`) once its page has painted.
+pub fn attach_behind_icons_hidden(window: &WebviewWindow, rect: Rect) -> Result<(), String> {
+    attach(window, rect, false)
+}
+
+/// Shows a wallpaper window that `attach_behind_icons_hidden` put in place, exactly as
+/// `attach_behind_icons` shows one: through Tauri (so it knows), then its place repaired.
+pub fn reveal(window: &WebviewWindow, rect: Rect) -> Result<(), String> {
+    let ours = hwnd_of(window)?;
+    unsafe {
+        if IsWindowVisible(ours).as_bool() {
+            return Ok(());
+        }
+        let parent = GetParent(ours).ok();
+        let _ = window.show();
+        let progman = FindWindowW(w!("Progman"), PCWSTR::null()).ok();
+        let defview = progman.and_then(|p| FindWindowExW(Some(p), None, w!("SHELLDLL_DefView"), PCWSTR::null()).ok());
+        if let (Some(progman), Some(defview), true) = (progman, defview, parent == progman) {
+            // Raised desktop: showing makes tao re-apply its own styles, which drops WS_CHILD.
+            let style = GetWindowLongPtrW(ours, GWL_STYLE);
+            let child_style = (style & !(WS_POPUP.0 as isize)) | (WS_CHILD.0 as isize);
+            if child_style != style || GetParent(ours).ok() != Some(progman) {
+                SetWindowLongPtrW(ours, GWL_STYLE, child_style);
+                let _ = SetParent(ours, Some(progman));
+            }
+            let _ = SetWindowPos(ours, Some(defview), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+            fit_client(ours, rect, Some(defview));
+        } else {
+            // Classic desktop: showing can detach the window again.
+            if let Some(parent) = parent {
+                if GetParent(ours).ok() != Some(parent) {
+                    let _ = SetParent(ours, Some(parent));
+                }
+            }
+            fit_client(ours, rect, None);
+        }
+        crate::diag::log(format!("shown {} ours={} visible={}", window.label(), hwnd_str(ours), IsWindowVisible(ours).as_bool()));
+    }
+    Ok(())
+}
+
+fn attach(window: &WebviewWindow, rect: Rect, show: bool) -> Result<(), String> {
     let ours = hwnd_of(window)?;
     let dl = resolve_desktop_layer()?;
     unsafe {
@@ -219,6 +265,7 @@ pub fn attach_behind_icons(window: &WebviewWindow, rect: Rect) -> Result<(), Str
             }
 
             SetParent(ours, Some(dl.progman)).map_err(|e| format!("could not attach to Progman: {e}"))?;
+            let shows = if show || was_visible { SWP_SHOWWINDOW } else { Default::default() };
             SetWindowPos(
                 ours,
                 dl.defview,
@@ -226,7 +273,7 @@ pub fn attach_behind_icons(window: &WebviewWindow, rect: Rect) -> Result<(), Str
                 y,
                 rect.width,
                 rect.height,
-                SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_FRAMECHANGED,
+                SWP_NOACTIVATE | shows | SWP_FRAMECHANGED,
             )
             .map_err(|e| format!("could not size the wallpaper: {e}"))?;
 
@@ -234,7 +281,7 @@ pub fn attach_behind_icons(window: &WebviewWindow, rect: Rect) -> Result<(), Str
             // Showing makes tao re-apply its own window styles, which drops WS_CHILD (and
             // WS_EX_LAYERED): the window would float as a top-level popup until the next repair.
             // Put it straight back.
-            if !was_visible {
+            if !was_visible && show {
                 let _ = window.show();
                 let style = GetWindowLongPtrW(ours, GWL_STYLE);
                 let child_style = (style & !(WS_POPUP.0 as isize)) | (WS_CHILD.0 as isize);
@@ -258,6 +305,7 @@ pub fn attach_behind_icons(window: &WebviewWindow, rect: Rect) -> Result<(), Str
         } else {
             let layer = dl.classic_worker.unwrap_or(dl.progman);
             SetParent(ours, Some(layer)).map_err(|e| format!("could not attach to the desktop: {e}"))?;
+            let shows = if show || was_visible { SWP_SHOWWINDOW } else { Default::default() };
             SetWindowPos(
                 ours,
                 None,
@@ -265,10 +313,10 @@ pub fn attach_behind_icons(window: &WebviewWindow, rect: Rect) -> Result<(), Str
                 y,
                 rect.width,
                 rect.height,
-                SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_FRAMECHANGED,
+                SWP_NOZORDER | SWP_NOACTIVATE | shows | SWP_FRAMECHANGED,
             )
             .map_err(|e| format!("could not size the wallpaper: {e}"))?;
-            if !was_visible {
+            if !was_visible && show {
                 let _ = window.show();
                 // As above: showing can detach the window again.
                 if GetParent(ours).ok() != Some(layer) {
@@ -776,6 +824,33 @@ fn window_class_name(hwnd: HWND) -> String {
         String::from_utf16_lossy(&buf[..len as usize])
     } else {
         String::new()
+    }
+}
+
+/// A click at (x, y) (physical screen pixels) landed on the bare desktop: the wallpaper, not an
+/// app, the taskbar or a desktop icon. `ours` are Wallsong's own click-through windows (the
+/// wallpaper and the control layer): the caller has already checked the point isn't on a control.
+pub fn empty_desktop_at(x: i32, y: i32, ours: &[&WebviewWindow]) -> bool {
+    unsafe {
+        let hit = WindowFromPoint(POINT { x, y });
+        if hit.is_invalid() {
+            return false;
+        }
+        let root = GetAncestor(hit, GA_ROOT);
+        let class = window_class_name(root);
+        let desktop = class == "Progman" || (class == "WorkerW" && is_desktop_window(root)) || ours.iter().any(|w| hwnd_of(w).ok() == Some(root));
+        if !desktop {
+            return false;
+        }
+        // Icons hidden (shelf, Dock), or no icon list at all: the whole desktop is bare.
+        let Ok(list) = icon_list_view() else { return true };
+        if !IsWindowVisible(list).as_bool() {
+            return true;
+        }
+        let mut p = POINT { x, y };
+        let _ = ScreenToClient(list, &mut p);
+        // If the icons can't be read, assume an icon (a double-click on one opens it; nothing else should happen).
+        !crate::icon_layout::icon_at(p.x, p.y).unwrap_or(true)
     }
 }
 

@@ -34,13 +34,27 @@
   z-index: 6;
   transform: translateX(-50%);
   height: 68px;
+  /* As wide as the player bar above it, edge for edge (videoUi.css --bar-base, --shelf-w). */
+  min-width: var(--bar-base, 0px);
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 8px;
   padding: 0 14px;
   border-radius: 22px;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+  /* A light iPhone finish: a hairline edge with a faint top highlight, a soft shadow, richer glass. */
+  border: 0.5px solid rgba(255, 255, 255, 0.14);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 10px 30px rgba(0, 0, 0, 0.28);
+  -webkit-backdrop-filter: blur(24px) saturate(160%);
+  backdrop-filter: blur(24px) saturate(160%);
+  -webkit-font-smoothing: antialiased;
   transition: border-color 160ms var(--sh-ease);
+}
+@media (prefers-reduced-transparency: reduce) {
+  .sh-shelf {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
 }
 .sh-shelf.sh-dropping { border-color: rgba(255, 255, 255, 0.5); }
 .sh-pins { display: flex; align-items: center; gap: 8px; height: 56px; border-radius: 14px; }
@@ -56,12 +70,16 @@
   height: 44px;
   padding: 0;
   border-radius: 11px;
-  transition: background 160ms var(--sh-ease), transform 160ms var(--sh-ease);
+  transition: background 160ms var(--sh-ease), transform 180ms var(--sh-ease);
 }
 .sh-item img { width: 40px; height: 40px; object-fit: contain; pointer-events: none; }
 .sh-item:hover,
 .sh-item:focus-visible { background: rgba(255, 255, 255, 0.1); outline: none; }
+/* Hovered icons lift a little. */
+.sh-item:hover,
+.sh-stack:hover { transform: translateY(-3px); }
 .sh-item:active { transform: scale(0.94); }
+.sh-item:hover:active { transform: translateY(-3px) scale(0.94); }
 
 .sh-divider { flex: none; width: 1px; height: 36px; background: rgba(255, 255, 255, 0.2); }
 
@@ -77,7 +95,7 @@
   height: 60px;
   padding: 2px 6px 0;
   border-radius: 14px;
-  transition: background 160ms var(--sh-ease);
+  transition: background 160ms var(--sh-ease), transform 180ms var(--sh-ease);
 }
 .sh-stack:hover,
 .sh-stack:focus-visible { background: rgba(255, 255, 255, 0.08); outline: none; }
@@ -108,17 +126,19 @@
   border: 1px solid rgba(255, 255, 255, 0.2);
 }
 .sh-front img { width: 24px; height: 24px; object-fit: contain; }
+/* 4 px above and 4 px right of the front square's top-right corner (right: 0, top: 3px). */
 .sh-badge {
   position: absolute;
-  top: -5px;
-  right: -9px;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 5px;
-  border-radius: 9px;
+  top: -1px;
+  right: -4px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
   background: #fff;
   color: #17141a;
-  font: 700 11px/18px Inter, sans-serif;
+  font: 600 10px/16px Inter, sans-serif;
+  font-variant-numeric: tabular-nums;
   text-align: center;
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
 }

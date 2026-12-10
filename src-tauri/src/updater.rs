@@ -527,7 +527,11 @@ pub async fn app_update_install(app: AppHandle) -> Result<(), String> {
         s.error = None;
     });
 
+    // Wallsong fades to your wallpaper before the installer closes it (on_before_exit then puts
+    // the desktop back), and fades in again from it after the restart.
+    crate::curtain_down(&app).await;
     if let Err(e) = update.install(bytes) {
+        crate::curtain_up(&app);
         let msg = e.to_string();
         publish_status(&app, |s| {
             s.phase = "error".into();

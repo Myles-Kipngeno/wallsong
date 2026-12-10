@@ -21,7 +21,7 @@ export function sourceLabel(settings: Settings, sessions: SessionInfo[]): string
 
 export { isLiked, toggleLike } from "./playerControls";
 
-/** "More": go to the artist or the album, copy the link, search for the song. */
+/** "More": go to the artist or the album, copy the link, search for the song; then clean view and quit. */
 export function MorePopover({
   track,
   item,
@@ -30,8 +30,10 @@ export function MorePopover({
   onSearch,
   onDone,
   onTiming,
+  app,
 }: {
-  track: NowTrack;
+  /** The song playing; without one, only the app's own items show. */
+  track: NowTrack | null;
   item: MusicItem | null;
   onGoToArtist: (name: string) => void;
   onGoToAlbum: (name: string, artist: string) => void;
@@ -40,20 +42,22 @@ export function MorePopover({
   onDone: () => void;
   /** Opens the lyrics timing popover (the player bar has no button of its own for it). */
   onTiming?: () => void;
+  /** Clean view and Quit Wallsong, at the bottom. */
+  app?: { cleanView: boolean; onCleanView: () => void; onQuit: () => void };
 }) {
   return (
     <div className="popover pop-more" data-hit>
-      {track.artists[0] && (
+      {track?.artists[0] && (
         <button className="pop-item" onClick={() => (onGoToArtist(track.artists[0]), onDone())}>
           Go to {track.artists[0]}
         </button>
       )}
-      {track.album && (
+      {track?.album && (
         <button className="pop-item" onClick={() => (onGoToAlbum(track.album, track.artists[0] ?? ""), onDone())}>
           Go to the album
         </button>
       )}
-      {item?.videoId && (
+      {track && item?.videoId && (
         <button
           className="pop-item"
           onClick={() => {
@@ -64,16 +68,31 @@ export function MorePopover({
           Copy link
         </button>
       )}
-      <button className="pop-item" onClick={() => (onSearch(`${track.title} ${track.artists[0] ?? ""}`), onDone())}>
-        Search for this song
-      </button>
-      {onTiming && (
+      {track && (
+        <button className="pop-item" onClick={() => (onSearch(`${track.title} ${track.artists[0] ?? ""}`), onDone())}>
+          Search for this song
+        </button>
+      )}
+      {track && onTiming && (
         <>
           <button className="pop-item" onClick={onTiming}>
             Lyrics timing…
           </button>
           <button className="pop-item" onClick={() => (command({ type: "shuffle" }), onDone())}>
             Shuffle up next
+          </button>
+        </>
+      )}
+      {app && (
+        <>
+          <button className="pop-item" onClick={() => (app.onCleanView(), onDone())}>
+            Clean view
+            <span className="pop-key">{app.cleanView ? <Icon name="check" size={15} /> : "Ctrl+Alt+H"}</span>
+          </button>
+          <hr className="pop-sep" />
+          <button className="pop-item danger" onClick={() => (onDone(), app.onQuit())}>
+            Quit Wallsong
+            <span className="pop-key">Ctrl+Alt+Q</span>
           </button>
         </>
       )}

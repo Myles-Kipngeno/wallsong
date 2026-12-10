@@ -369,3 +369,9 @@ html, body, #root {
   height: 100%;
   pointer-events: none;
 }
+
+/* ---------- Clean view (src/lib/cleanView.ts) ---------- */
+
+/* The clock, glow, frost and notes fade away, leaving the lyrics, or the video and its backdrop. */
+.stage > :is(.clock, .glow-canvas, .glass-patches, .status) { transition: opacity 250ms ease; }
+.stage.clean-view > :is(.clock, .glow-canvas, .glass-patches, .status) { opacity: 0; }

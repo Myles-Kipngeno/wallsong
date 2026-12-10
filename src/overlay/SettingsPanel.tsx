@@ -10,6 +10,7 @@ import { CLOCK_FONTS, LYRIC_FONTS } from "../lib/fonts";
 import { GLOW_STYLE_HINTS } from "../components/GlowCanvas";
 import { CARD_LAYOUTS, LYRIC_STYLES, isSceneStyle, saveSettings, type DisplayRole, type LyricStyle, type Settings } from "../lib/settings";
 import { checkForUpdates, installUpdate, type UpdateStatus } from "../lib/updater";
+import { quitWallsong } from "../lib/lifecycle";
 import type { Place, WsState } from "../lib/types";
 import { resetDock } from "./Dock";
 import { Icon, type IconName } from "./icons";
@@ -562,10 +563,15 @@ export function SettingsPanel({
               onChange={(desktopDebugLog) => void saveSettings({ general: { desktopDebugLog } })}
             />
             {settings.general.desktopDebugLog && <p className="set-hint">Writing to %LOCALAPPDATA%\Wallsong\desktop.log. Turn it off when you're done.</p>}
-            <p className="set-hint">Ctrl+Alt+Space opens search from anywhere. Quit from the Wallsong icon by the clock.</p>
+            <p className="set-hint">From anywhere: Ctrl+Alt+Space opens search, Ctrl+Alt+H switches clean view (only the lyrics or the video), Ctrl+Alt+Q quits.</p>
             <p className="set-hint">Wallsong {updateState?.currentVersion ?? "0.5.4"}</p>
           </>
         )}
+        <div className="set-buttons set-quit">
+          <button className="pill-btn" onClick={quitWallsong}>
+            Quit Wallsong
+          </button>
+        </div>
       </div>
     </div>
   );

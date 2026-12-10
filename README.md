@@ -23,6 +23,12 @@ This is **v0.5.2: performance and efficiency update.** A massive overhaul across
 | Battery tile efficiency | Simplified charging state to a clean lightning bolt icon with green tint at 100% full, eliminating continuous pulse ring animations |
 | Three new lyric styles | Modelled on reference lyric-wallpaper clips. **Tape**: each phrase builds a centred stack of mixed sizes (one huge hero word, medium words, small connectors) in vermilion, gold and cream; hero words sometimes sit on a tilted strip of tape, small words in a pill; the stack blurs out as the next one starts. **Cascade**: words pop in at the bottom of a staggered, slightly tilted column and push older ones up as they shrink and fade, with highlight boxes and emoji; repeated lines (the chorus) become tilted ALL-CAPS poster blocks with coral echo trails. **Slam**: one giant word fills the screen, each in its own colour with a matching glow behind it, entering with a punch, grow, streak or 3D letter tumble; some words get a highlight box or a swoosh underline. **Orbit**: 3D rotating globe & orb transitions modelled on spherical kinetic typography — phrases roll bottom-to-top across a curved spherical lens (`∩`/`∪` arches with subtle perimeter rim streaks), snap into counter-clockwise `-14° -> -86°` word Z-tumbles, and launch fast Y-axis spinning 3D shaded orb transitions with horizontal meridian blur ribbons, left Fresnel highlights, right shadow terminators, and trailing white rim arcs. All styles dim during instrumental breaks and honour reduced-motion settings |
 
+## Clean view, quitting, and a smooth start and close
+
+- **Clean view** hides the player bar, the icons above it, the dock, the clock and the glow, leaving only the lyrics or the video. Turn it on from the "…" menu, the tray's **Clean view** (ticked while on) or **Ctrl+Alt+H**. Turn it off the same ways, by double-clicking an empty spot on the desktop, or with the **Show controls** pill that appears when the mouse rests near the bottom centre of the screen.
+- **Quit Wallsong** is at the bottom of the "…" menu (in red), at the bottom of Settings, in the tray, and on **Ctrl+Alt+Q**. If another app already uses Ctrl+Alt+H or Ctrl+Alt+Q, the tray tooltip says so.
+- **Start, quit and updates fade.** Wallsong fades in over a picture of your own wallpaper and fades back to it when it closes or updates, so the desktop doesn't flash black.
+
 ## Controls for songs playing in another app
 
 When Wallsong follows another app (YouTube Music in Brave, Spotify...), the controls now act on that app:

@@ -19,6 +19,9 @@ import { DEBUG_CLEAN, LYRICS_DEBUG, LyricsDebug, type MotionOptions } from "../l
 import { setDesktopDebug } from "../lib/desktopDebug";
 import { contentHeight } from "../lib/shelfLayout";
 import { GlassPatches } from "../lib/glass";
+import { useCleanView, useFadeGate } from "../lib/cleanView";
+import { useCurtain } from "../lib/lifecycle";
+import { Curtain } from "../ui/Curtain";
 import { Controller } from "./controller";
 import { YtPlayer } from "./ytPlayer";
 
@@ -125,6 +128,7 @@ function Scene({
   syncSeq,
   audioError,
   glass = false,
+  cleanView,
 }: {
   settings: Settings;
   role: DisplayRole;
@@ -138,6 +142,8 @@ function Scene({
   audioError: string | null;
   /** Blur under the overlay's glass pieces (the screen the overlay is on). */
   glass?: boolean;
+  /** Clean view: only the lyrics (or the video and its backdrop); the clock, glow and glass fade away. */
+  cleanView: boolean;
 }) {
   const palette = usePalette(track?.artwork);
   const [c1, c2, c3] = palette;
@@ -182,9 +188,11 @@ function Scene({
   // Settings > General > Desktop debug log: the page reports visibility, frame gaps and the player.
   const desktopDebug = settings.general.desktopDebugLog;
   useEffect(() => setDesktopDebug(desktopDebug, videoHost.current), [desktopDebug, videoHost]);
+  // Clean view: the pieces fade out, then stop drawing (and come back faded, then fade in).
+  const extras = useFadeGate(cleanView);
 
   return (
-    <main className={paper ? "stage paper" : "stage"} style={clean ? { ...style, background: "#000" } : style}>
+    <main className={`stage${paper ? " paper" : ""}${extras.faded ? " clean-view" : ""}`} style={clean ? { ...style, background: "#000" } : style}>
       {/* The base layer, always drawn under the video: the blurred album art, or black. Not
           under Book's paper page, which covers it. */}
       {!clean && !paper && <Backdrop artwork={track?.artwork ?? null} />}
@@ -198,7 +206,7 @@ function Scene({
       {withWords && ly.visible && !LYRICS_DEBUG && lyricStyle === "globe" && (
         <GlobeStage lines={lyrics.kind === "synced" ? lyrics.raw : null} track={track} timeMs={timeMs} playing={playing} size={ly.size} />
       )}
-      {withWords && settings.clock.visible && !clean && <Clock settings={settings.clock} />}
+      {withWords && settings.clock.visible && !clean && extras.mounted && <Clock settings={settings.clock} />}
       {withWords && ly.visible && LYRICS_DEBUG && (
         <LyricsDebug songLines={lyrics.kind === "synced" ? lyrics.lines : NO_LINES} songTimeMs={timeMs} style={ly.style} options={motion} />
       )}
@@ -212,9 +220,9 @@ function Scene({
           {track && lyrics.kind === "plain" && <p className="lyrics-note small">Only unsynced lyrics found</p>}
         </>
       )}
-      {settings.glow.visible && !clean && !paper && <GlowCanvas settings={settings.glow} palette={palette} playing={playing} />}
-      {audioError && <p className="status">Glow can't hear the music: {audioError}</p>}
-      {glass && !clean && <GlassPatches artwork={track?.artwork ?? null} />}
+      {settings.glow.visible && !clean && !paper && extras.mounted && <GlowCanvas settings={settings.glow} palette={palette} playing={playing} />}
+      {audioError && extras.mounted && <p className="status">Glow can't hear the music: {audioError}</p>}
+      {glass && !clean && extras.mounted && <GlassPatches artwork={track?.artwork ?? null} />}
     </main>
   );
 }
@@ -222,6 +230,9 @@ function Scene({
 /** Main screen: hosts the player and the brain, shows its own role from Settings > Displays. */
 export function Wallpaper() {
   const settings = useSettings();
+  const cleanView = useCleanView();
+  // Start-up, quit and update fade over a picture of your own wallpaper (src/lib/lifecycle.ts).
+  const curtain = useCurtain();
   const [displayKey, setDisplayKey] = useState<string | null>(null);
   const [track, setTrack] = useState<NowTrack | null>(null);
   const [showVideo, setShowVideo] = useState(false);
@@ -340,19 +351,23 @@ export function Wallpaper() {
 
   const role = (displayKey && settings.displays[displayKey]) || "all";
   return (
-    <Scene
-      settings={settings}
-      role={role === "off" ? "all" : role}
-      track={track}
-      lyrics={lyrics}
-      showVideo={showVideo && settings.video.enabled}
-      videoHost={videoHost}
-      timeMs={timeMs}
-      playing={playing}
-      syncSeq={syncSeq}
-      audioError={audioError}
-      glass
-    />
+    <>
+      <Scene
+        settings={settings}
+        role={role === "off" ? "all" : role}
+        track={track}
+        lyrics={lyrics}
+        showVideo={showVideo && settings.video.enabled}
+        videoHost={videoHost}
+        timeMs={timeMs}
+        playing={playing}
+        syncSeq={syncSeq}
+        audioError={audioError}
+        glass
+        cleanView={cleanView}
+      />
+      {inTauri && <Curtain wallpaper={curtain.wallpaper} shown={curtain.shown} onSettled={curtain.onSettled} />}
+    </>
   );
 }
 
@@ -362,6 +377,7 @@ const MIRROR_TOLERANCE_MS = 450;
 /** Another screen: mirrors the main one from its broadcasts; its video plays muted and follows. */
 export function Mirror({ displayKey }: { displayKey: string }) {
   const settings = useSettings();
+  const cleanView = useCleanView();
   const [state, setState] = useState<WsState | null>(null);
   const [syncSeq, setSyncSeq] = useState(0);
   const [lyrics, setLyrics] = useState<LyricsState>({ kind: "none" });
@@ -475,6 +491,7 @@ export function Mirror({ displayKey }: { displayKey: string }) {
       playing={state?.playing ?? false}
       syncSeq={syncSeq}
       audioError={null}
+      cleanView={cleanView}
     />
   );
 }

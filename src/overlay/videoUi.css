@@ -3,7 +3,8 @@
    --u is 1% of H and --w1 1% of W (positions); --s is the sizing unit: 1% of H, but never
    below 5.6 px, so the controls stay usable when a tall icon band leaves little room. */
 
-.overlay.vu {
+.overlay.vu,
+.clean-layer {
   /* Shared look */
   --glass: rgba(20, 20, 24, 0.55);
   --glass-blur: blur(24px) saturate(140%);
@@ -22,10 +23,13 @@
   --w1: calc(var(--W) / 100);
   --s: max(var(--u), 5.6px);
 
-  /* Player bar: about 0.39 W x 0.055 H, centred at 0.55 W, bottom edge at 0.96 H */
-  --bar-w: calc(39 * var(--w1));
+  /* Player bar: about 0.39 W x 0.055 H, centred on the screen, bottom edge at 0.96 H. The desktop
+     shelf below it has the same width and edges: at least the bar's (--bar-base, shelf.css), and
+     when its items need more the bar takes the shelf's width (--shelf-w, set by Shelf.tsx). */
+  --bar-base: calc(39 * var(--w1));
+  --bar-w: max(var(--bar-base), var(--shelf-w, 0px));
   --bar-h: max(40px, calc(5.5 * var(--s)));
-  --bar-left: calc(var(--X) + 55 * var(--w1) - var(--bar-w) / 2);
+  --bar-left: calc(var(--X) + var(--W) / 2 - var(--bar-w) / 2);
   /* Bottom edge at 0.96 H, or 14 px above the desktop shelf when it's on (--bar-bottom). */
   --bar-top: calc(var(--bar-bottom, calc(var(--Y) + 96 * var(--u))) - var(--bar-h));
   --row-h: max(20px, calc(2.6 * var(--s)));
@@ -54,9 +58,12 @@
 /* Book style: the wallpaper is a printed page, so the pieces that sit on it are light glass with
    dark ink (the wallpaper puts plain paper under them, lib/glass.tsx). Scoped to those pieces so
    Settings and the other panels keep their own dark look. */
-.overlay.vu.paper :is(.vu-glass, .vu-starting, .vu-list, .vu-iconrow) {
+.overlay.vu.paper :is(.vu-glass, .vu-starting, .vu-list, .vu-iconrow),
+.clean-layer.paper .vu-glass {
   --glass: rgba(255, 255, 255, 0.46);
   --glass-line: rgba(24, 24, 32, 0.1);
+  --panel-edge: rgba(24, 24, 32, 0.14);
+  --ib-hover: rgba(23, 23, 29, 0.07);
   --glass-hi: rgba(24, 24, 32, 0.07);
   --t1: #17171d;
   --t2: rgba(23, 23, 29, 0.62);
@@ -78,6 +85,7 @@
   box-shadow: 0 4px 16px rgba(40, 40, 60, 0.12);
 }
 .overlay.vu.paper .vu-thumb { background: rgba(23, 23, 29, 0.4); }
+.overlay.vu.paper .vu-now-sub { color: var(--t2); }
 /* The base search pill types in white (overlay.css); on paper, type in ink. */
 .overlay.vu.paper .vu-search input { color: var(--t1); caret-color: var(--t1); }
 .overlay.vu.paper .vu-search input::placeholder { color: var(--t2); }
@@ -337,6 +345,23 @@ button.vu-row-item:hover { background: var(--glass-hi); }
   border-radius: 999px;
   overflow: visible;
 }
+/* A light iPhone finish: a hairline edge with a faint top highlight, a soft shadow (Book's paper
+   keeps its own lighter shadow, above), richer glass. */
+.vu-bar,
+.clean-pill {
+  border: 0.5px solid var(--panel-edge, rgba(255, 255, 255, 0.14));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 10px 30px rgba(0, 0, 0, 0.28);
+  -webkit-backdrop-filter: blur(24px) saturate(160%);
+  backdrop-filter: blur(24px) saturate(160%);
+  -webkit-font-smoothing: antialiased;
+}
+@media (prefers-reduced-transparency: reduce) {
+  .vu-bar,
+  .clean-pill {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
 .vu-ib {
   flex: none;
   display: grid;
@@ -349,10 +374,12 @@ button.vu-row-item:hover { background: var(--glass-hi); }
   background: none;
   color: var(--ic) !important;
   cursor: pointer;
-  transition: color var(--fast) var(--ease), background var(--fast) var(--ease), opacity var(--fast) var(--ease);
+  transition: color var(--fast) var(--ease), background var(--fast) var(--ease), opacity var(--fast) var(--ease), transform var(--fast) var(--ease);
 }
 .vu-ib .icon { width: var(--ctl); height: var(--ctl); }
-.vu-ib:hover:not(:disabled) { color: var(--t1) !important; }
+/* A soft round highlight behind the icon; pressed, it gives a little. */
+.vu-ib:hover:not(:disabled) { color: var(--t1) !important; background: var(--ib-hover, rgba(255, 255, 255, 0.1)); }
+.vu-ib:active:not(:disabled) { transform: scale(0.93); }
 .vu-ib.on { color: var(--t1) !important; }
 .vu-ib.dim { color: rgba(255, 255, 255, 0.35) !important; }
 .vu-ib:disabled { opacity: 0.35; cursor: default; }
@@ -372,8 +399,8 @@ button.vu-row-item:hover { background: var(--glass-hi); }
 .vu-art { flex: none; padding: 0; border: 0; background: none; cursor: pointer; margin-left: 4px; }
 .vu-art .art { border-radius: 4px; object-fit: cover; display: block; }
 .vu-now { display: flex; flex-direction: column; flex: 1; min-width: 0; line-height: 1.2; margin: 0 4px; }
-.vu-now-title { font-weight: 600; font-size: max(11px, calc(1.4 * var(--s))); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.vu-now-sub { font-weight: 400; font-size: max(9.5px, calc(1.1 * var(--s))); color: var(--t2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vu-now-title { font-weight: 600; letter-spacing: -0.01em; font-size: max(11px, calc(1.4 * var(--s))); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vu-now-sub { font-weight: 400; font-size: max(9.5px, calc(1.1 * var(--s))); color: rgba(235, 235, 245, 0.6); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* Volume: a thin line with a white knob, then the speaker. */
 .vu-volume { display: flex; align-items: center; gap: 2px; flex: none; }
@@ -389,7 +416,7 @@ button.vu-row-item:hover { background: var(--glass-hi); }
 }
 .vu-volume input[type="range"]::-webkit-slider-runnable-track {
   height: 2px;
-  border-radius: 1px;
+  border-radius: 999px;
   background: linear-gradient(90deg, rgba(255, 255, 255, 0.85) var(--v), rgba(255, 255, 255, 0.22) var(--v));
 }
 .vu-volume input[type="range"]::-webkit-slider-thumb {
@@ -399,7 +426,7 @@ button.vu-row-item:hover { background: var(--glass-hi); }
   margin-top: -4px;
   border-radius: 50%;
   background: #fff;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
 }
 
 /* Progress: a 2 px line along the inside of the bar's bottom edge. */
@@ -419,8 +446,11 @@ button.vu-row-item:hover { background: var(--glass-hi); }
   right: 0;
   bottom: 3px;
   height: 2px;
-  border-radius: 1px;
+  border-radius: 999px;
+  transition: height 180ms var(--ease);
 }
+/* 3 px thicker while you hover or drag it (when it can seek). */
+.vu-progress.seekable:is(:hover, :active) :is(.vu-progress-track, .vu-progress-fill) { height: 5px; }
 .vu-progress-track { background: rgba(255, 255, 255, 0.2); }
 .vu-progress-fill { background: rgba(255, 255, 255, 0.8); transform-origin: left; transform: scaleX(0); }
 .vu-progress-time {
@@ -649,3 +679,33 @@ button.vu-row-item:hover { background: var(--glass-hi); }
 @keyframes vu-rise { from { opacity: 0; transform: translateY(8px); } }
 @keyframes vu-grow { from { opacity: 0; transform: translateY(10px) scale(0.97); } }
 @keyframes vu-slide-in { from { opacity: 0; transform: translateX(calc(6 * var(--w1))); } }
+
+/* ---------- clean view's "Show controls" pill (Overlay.tsx) ---------- */
+
+/* Outside the faded layer, with the player bar's look: its glass, edge and font. */
+.clean-layer { position: fixed; inset: 0; z-index: 10; pointer-events: none; }
+.clean-pill {
+  position: absolute;
+  left: 50%;
+  padding: 0 16px;
+  height: 32px;
+  border-radius: 999px;
+  color: var(--t1);
+  font: 600 12px/32px Inter, "Segoe UI", system-ui, sans-serif;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  cursor: pointer;
+  pointer-events: auto;
+  opacity: 0;
+  visibility: hidden;
+  transform: translate(-50%, 6px);
+  transition: opacity var(--slow) var(--ease), transform var(--slow) var(--ease), visibility 0s linear var(--slow);
+}
+.clean-pill.on {
+  opacity: 1;
+  visibility: visible;
+  transform: translate(-50%, 0);
+  transition: opacity var(--slow) var(--ease), transform var(--slow) var(--ease), visibility 0s;
+}
+.clean-pill:hover { background: color-mix(in srgb, var(--glass), white 8%); }
+.clean-pill:active { transform: translate(-50%, 0) scale(0.97); }
