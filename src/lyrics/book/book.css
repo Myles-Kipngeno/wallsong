@@ -8,6 +8,35 @@
   pointer-events: none;
 }
 
+/* Over a music video: no paper. The video shows through a light dim, the novel's text is
+   pale, the lyrics white, and sung words keep dark ink on the pink marker. LyricBook's own
+   colours are variables, so they're set here rather than in its stylesheet. */
+.book-stage.on-video { background: transparent; }
+.book-stage.on-video .lyric-book {
+  --paper: transparent;
+  --ink: rgba(236, 238, 244, 0.6);
+  --lyric-ink: #fff;
+  --now-ink: #c2134a;
+  background: rgba(6, 6, 10, 0.32);
+}
+.book-stage.on-video .lyric-book__word[data-state="past"] { color: #15151b; }
+.book-stage.on-video .lyric-book__text { text-shadow: 0 1px 3px rgba(0, 0, 0, 0.45); }
+.book-stage.on-video .lyric-book__word[data-state="past"],
+.book-stage.on-video .lyric-book__word[data-state="now"] { text-shadow: none; }
+.book-stage.on-video .lyric-book__fade {
+  background: linear-gradient(to bottom, rgba(6, 6, 10, 0.6) 0%, rgba(6, 6, 10, 0) 15%, rgba(6, 6, 10, 0) 82%, rgba(6, 6, 10, 0.6) 100%);
+}
+
+/* The clock sits on a soft dim patch, so it doesn't tangle with the print running under it
+   (on paper the same patch is blank paper, src/styles.css). */
+.book-stage.on-video ~ .clock::before {
+  content: "";
+  position: absolute;
+  inset: -45% -95%;
+  z-index: -1;
+  background: radial-gradient(closest-side, rgba(6, 6, 10, 0.62) 25%, rgba(6, 6, 10, 0.3) 60%, rgba(6, 6, 10, 0));
+}
+
 /* Each song's page settles onto the paper. */
 .book-song {
   position: absolute;

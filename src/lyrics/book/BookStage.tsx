@@ -8,9 +8,9 @@ import { SongClock } from "../globe/GlobeStage";
 import "./book.css";
 
 /**
- * The book lyric style on the wallpaper. In Book style the whole screen is paper: this is
- * drawn where the album-art backdrop usually goes, and LyricBook (src/components) prints the
- * song into it.
+ * The book lyric style on the wallpaper. On its own the whole screen is paper, in place of
+ * the album-art backdrop, and LyricBook (src/components) prints the song into it. Over a
+ * music video the page goes clear: light print on the dimmed video.
  *
  * - Each song gets its own page (picked from "artist - title"), fading in over the paper.
  * - The page reads the same song clock as the globe, so the marker never steps back on the
@@ -25,6 +25,8 @@ export interface BookStageProps {
   track: NowTrack | null;
   /** Song time for the lyrics in ms (offset and reading lead applied). Stable. */
   timeMs: () => number;
+  /** Over a music video: no paper, light print on the dimmed video (book.css). */
+  onVideo?: boolean;
 }
 
 /** True while a window covers the wallpaper (the shared frame loop is paused exactly then). */
@@ -42,12 +44,12 @@ function useCovered(): boolean {
   return covered;
 }
 
-export function BookStage({ lines, track, timeMs }: BookStageProps) {
+export function BookStage({ lines, track, timeMs, onVideo = false }: BookStageProps) {
   const covered = useCovered();
   const songEnd = track && track.durationMs > 0 ? track.durationMs / 1000 : undefined;
   const songKey = track ? `${track.artists[0] ?? ""} - ${track.title}` : "";
   return (
-    <div className="book-stage" aria-hidden="true">
+    <div className={onVideo ? "book-stage on-video" : "book-stage"} aria-hidden="true">
       {!covered && lines && track && <BookSong key={track.key} lines={lines} songKey={songKey} songEnd={songEnd} timeMs={timeMs} />}
     </div>
   );

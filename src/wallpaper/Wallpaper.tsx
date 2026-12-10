@@ -89,6 +89,29 @@ function useLyricLineBroadcast(lyrics: LyricsState, timeMs: () => number, playin
   }, [lyrics, timeMs, playing]);
 }
 
+/**
+ * Tells the control layer whether Book's paper page is up, so its player bar and list turn
+ * light with it (src/overlay/Overlay.tsx). It's said again whenever the control layer asks,
+ * since that window can start after this one.
+ */
+function usePaperAnnounce(paper: boolean, enabled: boolean) {
+  const now = useRef(paper);
+  now.current = paper;
+  useEffect(() => {
+    if (enabled) send("stage-paper", paper);
+  }, [paper, enabled]);
+  useEffect(() => {
+    if (!enabled) return;
+    let off: (() => void) | undefined;
+    let disposed = false;
+    on("stage-paper?", () => send("stage-paper", now.current)).then((u) => (disposed ? u() : (off = u)));
+    return () => {
+      disposed = true;
+      off?.();
+    };
+  }, [enabled]);
+}
+
 /** Everything drawn on the wallpaper, the same on the main screen and mirrors. */
 function Scene({
   settings,
@@ -138,10 +161,13 @@ function Scene({
   } as React.CSSProperties;
 
   const withWords = role !== "video";
-  // Book style: the screen is a page of a novel. The paper replaces the album art and the
-  // video, the glow is off, and the clock and notes are printed in dark ink (.stage.paper).
-  const paper = withWords && ly.visible && !LYRICS_DEBUG && !DEBUG_CLEAN && lyricStyle === "book";
-  const withVideo = role !== "lyrics" && showVideo && !paper;
+  const withVideo = role !== "lyrics" && showVideo;
+  // Book style: the screen is a page of a novel. On its own it's a paper page: it replaces
+  // the album art, the glow is off, and the clock and notes are printed in dark ink
+  // (.stage.paper). Over a music video the page goes clear, so the video shows through.
+  const book = withWords && ly.visible && !LYRICS_DEBUG && !DEBUG_CLEAN && lyricStyle === "book";
+  const paper = book && !withVideo;
+  usePaperAnnounce(paper, glass);
   // A hidden player still streams and decodes its video: shrink it so YouTube drops to its smallest version.
   useEffect(() => {
     videoHost.current?.classList.toggle("hidden", !withVideo);
@@ -159,13 +185,15 @@ function Scene({
 
   return (
     <main className={paper ? "stage paper" : "stage"} style={clean ? { ...style, background: "#000" } : style}>
-      {/* The base layer, always drawn under the video: the blurred album art, or black. In
-          Book style, the paper page with the song printed in it. */}
-      {!clean && (paper ? <BookStage lines={lyrics.kind === "synced" ? lyrics.raw : null} track={track} timeMs={timeMs} /> : <Backdrop artwork={track?.artwork ?? null} />)}
+      {/* The base layer, always drawn under the video: the blurred album art, or black. Not
+          under Book's paper page, which covers it. */}
+      {!clean && !paper && <Backdrop artwork={track?.artwork ?? null} />}
       <div className={`video-layer${withVideo && !clean ? " on" : ""}`} aria-hidden="true">
         <div ref={videoHost} className="video-host" />
         <div className="video-shade" />
       </div>
+      {/* Book style: the paper page, or the clear page over the video. */}
+      {book && <BookStage lines={lyrics.kind === "synced" ? lyrics.raw : null} track={track} timeMs={timeMs} onVideo={!paper} />}
       {/* Drawn before the clock, so the clock sits over the globe's top edge. */}
       {withWords && ly.visible && !LYRICS_DEBUG && lyricStyle === "globe" && (
         <GlobeStage lines={lyrics.kind === "synced" ? lyrics.raw : null} track={track} timeMs={timeMs} playing={playing} size={ly.size} />

@@ -155,6 +155,25 @@ function useHitRegions(): () => void {
   return reportNow;
 }
 
+/** Whether the wallpaper shows Book's paper page; asks once, then follows its announcements. */
+function usePaperStage(): boolean {
+  const [paper, setPaper] = useState(false);
+  useEffect(() => {
+    let off: (() => void) | undefined;
+    let disposed = false;
+    on<boolean>("stage-paper", (p) => setPaper(p === true)).then((u) => {
+      if (disposed) return u();
+      off = u;
+      send("stage-paper?", null);
+    });
+    return () => {
+      disposed = true;
+      off?.();
+    };
+  }, []);
+  return paper;
+}
+
 /** The control layer: the Dock (or the player bar), song list, search and pages, settings. */
 export default function Overlay() {
   const ws = useWs();
@@ -177,8 +196,9 @@ export default function Overlay() {
   const [editing, setEditing] = useState(false);
   const collapsed = settings.controls.listCollapsed;
   const dockMode = settings.controls.bottom === "dock";
-  // Book style: the wallpaper is a printed page, so the player bar's pieces turn light with dark ink.
-  const paper = settings.lyrics.visible && settings.lyrics.style === "book";
+  // Book style's paper page is up (not over a video): the player bar's pieces turn light with
+  // dark ink. The wallpaper says when (usePaperAnnounce in src/wallpaper/Wallpaper.tsx).
+  const paper = usePaperStage();
   const [query, setQuery] = useState("");
   const [suggestions, setSuggestions] = useState<string[]>([]);
   const [results, setResults] = useState<SearchResults | null>(null);

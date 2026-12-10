@@ -1,10 +1,15 @@
 name: Release
 
 # Every push to main (a merged pull request counts) builds and publishes a new
-# release, and installed copies pick it up on their next update check (every few
-# minutes). The version is the one in tauri.conf.json if no release has it yet;
+# release, and installed copies pick it up on their next update check (every 30
+# seconds). The version is the one in tauri.conf.json if no release has it yet;
 # otherwise the next patch number after the newest release, so nobody has to bump
 # it by hand. Pushing a tag like v1.2.0 releases exactly that version.
+#
+# The tests (verify) and the installer build (release) run side by side, which saves
+# about 5 minutes. The build is uploaded as a draft, which installed copies can't
+# see (the updater reads releases/latest). "publish" makes it public only once the
+# tests have passed; if they fail, "discard" deletes the draft instead.
 on:
   push:
     branches:
@@ -80,7 +85,7 @@ jobs:
       - run: cargo test --manifest-path src-tauri/Cargo.toml --lib
 
   release:
-    needs: [check-release, verify]
+    needs: [check-release]
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -110,6 +115,28 @@ jobs:
           tagName: ${{ needs.check-release.outputs.tag }}
           releaseName: Wallsong ${{ needs.check-release.outputs.tag }}
           releaseBody: See the assets below to install or auto-update to Wallsong ${{ needs.check-release.outputs.tag }}.
-          releaseDraft: false
+          # Public once the tests pass (the publish job below).
+          releaseDraft: true
           prerelease: false
           includeUpdaterJson: true
+
+  publish:
+    needs: [check-release, verify, release]
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.check-release.outputs.tag }}
+        run: gh release edit "${TAG}" --repo "${GITHUB_REPOSITORY}" --draft=false --latest
+
+  # The tests failed but the build was uploaded: delete the draft so it's never
+  # published (and its version number is free for the next push).
+  discard:
+    needs: [check-release, verify, release]
+    if: ${{ always() && needs.release.result == 'success' && needs.verify.result == 'failure' }}
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.check-release.outputs.tag }}
+        run: gh release delete "${TAG}" --repo "${GITHUB_REPOSITORY}" --yes

@@ -96,7 +96,7 @@ html[data-view="update"] #root {
 .up-x:hover { background: rgba(255, 255, 255, 0.1); }
 .up-x svg { width: 10px; height: 10px; stroke: rgba(255, 255, 255, 0.7); stroke-width: 1.6; stroke-linecap: round; fill: none; }
 
-/* Along the card's bottom edge: download progress, or the Auto-install countdown running out. */
+/* Along the card's bottom edge: download progress. */
 .up-bar {
   position: absolute;
   left: 0;
@@ -106,11 +106,6 @@ html[data-view="update"] #root {
   background: rgba(255, 255, 255, 0.75);
   transform-origin: left;
   transition: transform 300ms linear;
-}
-.up-bar.countdown { animation: up-count linear forwards; }
-@keyframes up-count {
-  from { transform: scaleX(1); }
-  to { transform: scaleX(0); }
 }
 
 @media (prefers-reduced-motion: reduce) {

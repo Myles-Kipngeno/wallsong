@@ -78,6 +78,9 @@
   box-shadow: 0 4px 16px rgba(40, 40, 60, 0.12);
 }
 .overlay.vu.paper .vu-thumb { background: rgba(23, 23, 29, 0.4); }
+/* The base search pill types in white (overlay.css); on paper, type in ink. */
+.overlay.vu.paper .vu-search input { color: var(--t1); caret-color: var(--t1); }
+.overlay.vu.paper .vu-search input::placeholder { color: var(--t2); }
 .overlay.vu.paper .vu-dots button { background: rgba(23, 23, 29, 0.25); }
 .overlay.vu.paper .vu-dots button.on { background: #17171d; }
 

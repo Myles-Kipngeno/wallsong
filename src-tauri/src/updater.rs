@@ -6,8 +6,12 @@
 //! user's wallpaper cleanly.
 //!
 //! The popup is a small always-on-top window above the taskbar's right end
-//! (?view=update, src/update/UpdatePopup.tsx). It opens when an update is ready to
-//! install, and for a check you asked for (tray or Settings) so you see it run.
+//! (?view=update, src/update/UpdatePopup.tsx). It opens when an update is ready,
+//! and for a check you asked for (tray or Settings) so you see it run.
+//!
+//! Auto-install (the default) installs as soon as the download finishes: the popup
+//! says so and Wallsong restarts on the new version. Notify and Manual ask first
+//! (Update now / Later). A development build never installs by itself.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
@@ -23,10 +27,12 @@ use crate::settings::Settings;
 #[cfg(not(debug_assertions))]
 const STARTUP_CHECK_DELAY: Duration = Duration::from_secs(6);
 /// How often to look for a new release. Every push to main publishes one (see
-/// .github/workflows/release.yml), so this decides how soon it reaches the
-/// desktop. A check is one small request for latest.json.
+/// .github/workflows/release.yml), so this decides how soon after the build it reaches
+/// the desktop. A check is one small request for latest.json (about 2 KB).
 #[cfg(not(debug_assertions))]
-const PERIODIC_CHECK_INTERVAL: Duration = Duration::from_secs(3 * 60);
+const PERIODIC_CHECK_INTERVAL: Duration = Duration::from_secs(30);
+/// Auto-install shows "Updating to Wallsong …" this long before the installer starts.
+const AUTO_INSTALL_NOTICE: Duration = Duration::from_secs(2);
 
 /// The popup's window label, and its size and gap from the screen corner in CSS pixels.
 /// The card inside is a little smaller, so its shadow fits (src/update/updatePopup.css);
@@ -61,6 +67,9 @@ pub struct UpdaterState {
     /// The version "Later" was pressed for: background checks don't bring the popup
     /// back for it until Wallsong restarts. A check you ask for still does.
     dismissed: Mutex<Option<String>>,
+    /// The version Auto-install failed to install: background checks don't retry it
+    /// (every 30 s) until Wallsong restarts; the popup's Update now still can.
+    auto_failed: Mutex<Option<String>>,
 }
 
 impl UpdaterState {
@@ -79,6 +88,7 @@ impl UpdaterState {
             pending: Mutex::new(None),
             checking: AtomicBool::new(false),
             dismissed: Mutex::new(None),
+            auto_failed: Mutex::new(None),
         }
     }
 }
@@ -166,6 +176,36 @@ fn dismissed(app: &AppHandle, version: &str) -> bool {
     let state = app.state::<UpdaterState>();
     let dismissed = state.dismissed.lock().map(|d| d.as_deref() == Some(version)).unwrap_or(false);
     dismissed
+}
+
+fn auto_failed(app: &AppHandle, version: &str) -> bool {
+    let state = app.state::<UpdaterState>();
+    let failed = state.auto_failed.lock().map(|d| d.as_deref() == Some(version)).unwrap_or(false);
+    failed
+}
+
+/// An update has downloaded. Auto-install: install it now, unless that already failed for
+/// this version (then ask, like Notify). Otherwise open the popup to ask.
+async fn on_ready(app: &AppHandle, version: &str, manual: bool) {
+    let auto = !cfg!(debug_assertions) && auto_update_mode(app) == "auto";
+    if auto && !auto_failed(app, version) {
+        publish_status(app, |s| {
+            s.phase = "installing".into();
+            s.error = None;
+        });
+        show_popup(app);
+        let _ = tauri::async_runtime::spawn_blocking(|| std::thread::sleep(AUTO_INSTALL_NOTICE)).await;
+        // On success the installer takes over and Wallsong exits, so this only returns on failure.
+        if app_update_install(app.clone()).await.is_err() {
+            if let Ok(mut f) = app.state::<UpdaterState>().auto_failed.lock() {
+                *f = Some(version.to_string());
+            }
+        }
+        return;
+    }
+    if manual || !dismissed(app, version) {
+        show_popup(app);
+    }
 }
 
 /// Closes the update popup. With `later`, the update it showed stays quiet until restart.
@@ -377,9 +417,7 @@ pub async fn check_and_maybe_download(app: &AppHandle, download: bool, manual: b
             s.date = date;
             s.error = None;
         });
-        if manual || !dismissed(app, &version) {
-            show_popup(app);
-        }
+        on_ready(app, &version, manual).await;
         return Ok(snap);
     }
 
@@ -410,9 +448,7 @@ pub async fn check_and_maybe_download(app: &AppHandle, download: bool, manual: b
                 if let Ok(s) = state.status.lock() {
                     snap = s.clone();
                 }
-                if manual || !dismissed(app, &version) {
-                    show_popup(app);
-                }
+                on_ready(app, &version, manual).await;
             }
             Err(e) => {
                 publish_status(app, |s| {

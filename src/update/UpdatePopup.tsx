@@ -1,6 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import { inTauri } from "../lib/native";
-import { useSettings } from "../lib/settings";
 import { checkForUpdates, closeUpdatePopup, fitUpdatePopup, installUpdate, useUpdateState, type UpdateStatus } from "../lib/updater";
 import "./updatePopup.css";
 
@@ -9,15 +8,15 @@ import "./updatePopup.css";
  * (opened by src-tauri/src/updater.rs). It shows up when a new version has downloaded, so
  * you can update from wherever you are, and when you ask for a check (tray or Settings).
  *
- * - Ready: "Update now" or "Later". With Auto-install on, it updates by itself after a
- *   short countdown unless you press Later.
+ * - Auto-install (the default): Wallsong installs as soon as the download finishes, and
+ *   this just says "Updating to Wallsong …" until it restarts.
+ * - Ready (Notify, Manual, a development build, or after Auto-install failed): "Update now"
+ *   or "Later".
  * - Up to date: says so and closes itself.
  * - A failed check or install: says what went wrong, with Try again.
  */
 
 const ICON = new URL("../../src-tauri/icons/128x128.png", import.meta.url).href;
-/** Seconds before Auto-install updates by itself. */
-const COUNTDOWN = 10;
 /** How long "up to date" stays up. */
 const UP_TO_DATE_MS = 4000;
 /** A check that never reports back (it raced a background one that failed) gives up quietly. */
@@ -28,30 +27,8 @@ const MARGIN = 12;
 export function UpdatePopup() {
   const live = useUpdateState();
   const status = inTauri ? live : DEMO;
-  const settings = useSettings();
-  const auto = settings.general.autoUpdate === "auto";
   const phase = status?.phase ?? "checking";
   const version = status?.version ?? "";
-
-  // Auto-install: count down once per ready version; Later closes the popup and stops it.
-  const [left, setLeft] = useState<number | null>(null);
-  useEffect(() => {
-    if (phase !== "ready" || !auto || !version) {
-      setLeft(null);
-      return;
-    }
-    let n = COUNTDOWN;
-    setLeft(n);
-    const id = window.setInterval(() => {
-      n -= 1;
-      setLeft(n);
-      if (n <= 0) {
-        window.clearInterval(id);
-        void install();
-      }
-    }, 1000);
-    return () => window.clearInterval(id);
-  }, [phase, auto, version]);
 
   // Nothing to do: close on our own.
   useEffect(() => {
@@ -85,7 +62,7 @@ export function UpdatePopup() {
     case "ready":
     case "available":
       title = `Wallsong ${version} is ready`;
-      sub = left !== null ? `Updating in ${left}s` : "Wallsong restarts to finish";
+      sub = "Wallsong restarts to finish";
       actions = "update";
       break;
     case "downloading":
@@ -148,9 +125,8 @@ export function UpdatePopup() {
             </svg>
           </button>
         )}
-        {/* Download progress, or the time left before Auto-install. */}
+        {/* Download progress. */}
         {phase === "downloading" && percent !== null && <i className="up-bar" style={{ transform: `scaleX(${percent / 100})` }} />}
-        {phase === "ready" && left !== null && <i key={version} className="up-bar countdown" style={{ animationDuration: `${COUNTDOWN}s` }} />}
       </div>
     </div>
   );

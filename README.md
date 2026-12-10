@@ -129,10 +129,16 @@ Use a terminal opened after Rust was installed (it needs `cargo` on the PATH). T
 Edits on your PC show up at once only in `npm run tauri dev`. The installed Wallsong updates from GitHub:
 
 1. Commit and push to `main`, or merge a pull request into it. Pushes to other branches, and changes to only `.md` files, don't make a release.
-2. GitHub Actions (`.github/workflows/release.yml`) checks the code, builds the installer and publishes it as a new release. This takes about 6–7 minutes. The version number goes up by itself: it's the one in `src-tauri/tauri.conf.json` if that hasn't been released yet, otherwise the next patch after the newest release (0.5.4 → 0.5.5). Raise it in `tauri.conf.json` yourself for a bigger step such as 0.6.0.
-3. The installed app checks for a new release every 3 minutes (and 6 seconds after it starts) and downloads it. A small popup then appears above the right end of the taskbar, over whatever you're doing, with **Update now** and **Later**. With Auto-install on, it also counts down ("Updating in 10s") and installs by itself unless you press **Later**. Wallsong restarts on the new version.
+2. GitHub Actions (`.github/workflows/release.yml`) tests the code and builds the installer side by side, about 7 minutes. The release goes public only once the tests pass; if they fail, nothing is released. The version number goes up by itself: it's the one in `src-tauri/tauri.conf.json` if that hasn't been released yet, otherwise the next patch after the newest release (0.5.4 → 0.5.5). Raise it in `tauri.conf.json` yourself for a bigger step such as 0.6.0.
+3. The installed app checks for a new release every 30 seconds (and 6 seconds after it starts). With **Auto-install** (the default) it downloads and installs it straight away: a small popup above the right end of the taskbar says "Updating to Wallsong 0.5.7", and Wallsong restarts on the new version.
 
-So a push usually reaches the desktop in about 10 minutes. To skip the wait, choose **Check for updates** in the tray menu: the same popup shows the check, then the download, then **Update now**. **Later** keeps that version quiet until Wallsong next starts. Settings → General → Auto-updates: **Auto-install** (the default), **Notify** (the popup waits for you) or **Manual** (no checks until you ask).
+So a push reaches the desktop about 8 minutes later, nearly all of it GitHub building the installer. **Check for updates** in the tray menu checks at once, in the same popup. Settings → General → Auto-updates changes how it updates:
+
+- **Auto-install** (the default): installs as soon as it's downloaded.
+- **Notify**: the popup waits for **Update now** or **Later**. Later keeps that version quiet until Wallsong next starts.
+- **Manual**: no checks until you ask.
+
+`npm run tauri dev` never installs by itself. Its tray **Check for updates** finds the published release and asks first.
 
 ## Gate P: v0.5.2 Performance & Efficiency tests on your PC
 
