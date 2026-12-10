@@ -200,9 +200,31 @@ unsafe fn save_backup(view: &IFolderView2, items: &Items) -> Result<(), String> 
 }
 
 /// Puts the saved layout back, then reads it again and says how much of it is exactly as saved.
+/// Icons already where they were (the usual case: Wallsong only hid them) are left alone, which
+/// spares Explorer a re-layout of the whole desktop (over a second, on a quit).
 unsafe fn restore_into(view: &IFolderView2, backup: &LayoutBackup) -> Result<String, String> {
+    let started = std::time::Instant::now();
     let items = read_items(view).map_err(|e| e.to_string())?;
     let saved: HashMap<&str, &SavedIcon> = backup.icons.iter().map(|s| (s.key.as_str(), s)).collect();
+    let mask = (FWF_AUTOARRANGE.0 | FWF_SNAPTOGRID.0) as u32;
+    let (mode, size) = view_mode(view);
+    let flags = view.GetCurrentFolderFlags().unwrap_or(0);
+    let same_look = mode == backup.view_mode && size == backup.icon_size && flags & mask == backup.folder_flags & mask;
+    let mut found = 0usize;
+    let mut in_place = true;
+    for item in &items.0 {
+        if let Some(s) = saved.get(item.key.as_str()) {
+            found += 1;
+            in_place &= item.pos.x == s.x && item.pos.y == s.y;
+        }
+    }
+    let read_ms = started.elapsed().as_millis();
+    if same_look && in_place {
+        return Ok(format!(
+            "already in place: {found} of {} icons where they were, view as saved; nothing moved (checked in {read_ms} ms)",
+            backup.icons.len()
+        ));
+    }
     let _ = view.SetRedraw(false);
     // Free placement while the icons go back, then your own flags (auto-arrange, grid) last.
     let _ = view.SetCurrentFolderFlags((FWF_AUTOARRANGE.0 | FWF_SNAPTOGRID.0) as u32, 0);
@@ -220,10 +242,10 @@ unsafe fn restore_into(view: &IFolderView2, backup: &LayoutBackup) -> Result<Str
     } else {
         view.SelectAndPositionItems(pidls.len() as u32, pidls.as_ptr(), Some(points.as_ptr()), SVSI_POSITIONITEM.0 as u32)
     };
-    let mask = (FWF_AUTOARRANGE.0 | FWF_SNAPTOGRID.0) as u32;
     let _ = view.SetCurrentFolderFlags(mask, backup.folder_flags & mask);
     let _ = view.SetRedraw(true);
     moved.map_err(|e| e.to_string())?;
+    let moved_ms = started.elapsed().as_millis();
 
     // Read back what the desktop shows now (positions are read, not taken from what was sent).
     let after = read_items(view).map_err(|e| e.to_string())?;
@@ -242,11 +264,12 @@ unsafe fn restore_into(view: &IFolderView2, backup: &LayoutBackup) -> Result<Str
     let flags = view.GetCurrentFolderFlags().unwrap_or(0);
     let same_look = mode == backup.view_mode && size == backup.icon_size && flags & mask == backup.folder_flags & mask;
     Ok(format!(
-        "{} icons moved; read back: {exact} of {} exactly where they were{}; view mode {mode}, icon size {size}, arrange flags: {}",
+        "{} icons moved; read back: {exact} of {} exactly where they were{}; view mode {mode}, icon size {size}, arrange flags: {} (read {read_ms} ms, moved by {moved_ms} ms, checked by {} ms)",
         pidls.len(),
         backup.icons.len(),
         if off.is_empty() { String::new() } else { format!(" (off: {})", off.join("; ")) },
         if same_look { "view as saved" } else { "view DIFFERENT from saved" },
+        started.elapsed().as_millis(),
     ))
 }
 

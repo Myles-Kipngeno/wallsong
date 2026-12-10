@@ -696,6 +696,7 @@ export default function Overlay() {
     onSubmit: () => runSearch(query),
     onOpenSearch: () => (view?.kind === "search" ? close() : openSearch()),
     onOpenSettings: () => (view?.kind === "settings" ? close() : openSettings()),
+    onCleanView: () => setCleanView(true),
     inputRef: input,
     collapsed,
     onCollapse: () => void saveSettings({ controls: { listCollapsed: !collapsed } }),
@@ -848,6 +849,7 @@ export default function Overlay() {
             onSubmit={() => runSearch(query)}
             onOpenSearch={rowProps.onOpenSearch}
             onOpenSettings={rowProps.onOpenSettings}
+            onCleanView={rowProps.onCleanView}
             inputRef={input}
             onPopover={(name, at) => openPopoverAt(name, at)}
             onOpenPlayer={openPlayer}

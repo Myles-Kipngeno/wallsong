@@ -190,6 +190,8 @@ export interface VideoBarProps {
   onSubmit: () => void;
   onOpenSearch: () => void;
   onOpenSettings: () => void;
+  /** Clean view: everything but the lyrics or the video fades away. */
+  onCleanView: () => void;
   inputRef: React.RefObject<HTMLInputElement | null>;
   /** Opens one of the shared popovers (more, sleep, timing) above a button. */
   onPopover: (name: "more" | "sleep" | "timing", at: Element) => void;
@@ -267,6 +269,9 @@ export const VideoBar = memo(function VideoBar(p: VideoBarProps) {
           </button>
           <button className="vu-ib" title="Settings" onClick={p.onOpenSettings}>
             <Icon name="gearCircle" />
+          </button>
+          <button className="vu-ib" title="Clean view (Ctrl+Alt+H)" aria-label="Clean view" onClick={p.onCleanView}>
+            <Icon name="eyeOff" />
           </button>
           <button className="vu-ib vu-collapse" data-hit={collapsed ? true : undefined} title={collapsed ? "Show everything (Ctrl+Alt+Space)" : "Just the player bar"} onClick={p.onCollapse}>
             <Icon name={collapsed ? "expand" : "collapse"} />

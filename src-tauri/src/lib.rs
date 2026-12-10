@@ -122,6 +122,13 @@ const STAGE_LEAVING: u8 = 2;
 const REVEAL_TIMEOUT: Duration = Duration::from_secs(3);
 /// Quitting or updating: how long the page gets to fade to the curtain before Wallsong goes on anyway.
 const CURTAIN_TIMEOUT: Duration = Duration::from_millis(900);
+/// Explorer paints the wallpaper a moment after it's set: the windows stay that long after.
+const WALLPAPER_PAINT: Duration = Duration::from_millis(200);
+/// A quit that takes longer than this ends anyway (Explorer not answering); the icon guard then
+/// puts back whatever is left once Wallsong is gone.
+const QUIT_DEADLINE: Duration = Duration::from_secs(4);
+/// An exit that isn't a quit (rare) waits at most this long for the desktop to come back.
+const EXIT_CLEANUP_WAIT: Duration = Duration::from_millis(1500);
 /// A quit has started (every way out runs it once).
 static QUITTING: AtomicBool = AtomicBool::new(false);
 /// The quit has done its clean-up: the next exit request goes through.
@@ -992,51 +999,105 @@ fn desktop_log(window: WebviewWindow, line: String) {
 
 // ---------- tray and hotkey ----------
 
-pub(crate) fn prepare_for_exit(app: &AppHandle) {
+/// Puts the desktop back as Wallsong found it: hotkeys off, the desktop icons shown, your
+/// wallpaper and your own icon layout. Every step waits for Explorer, so this must never run on
+/// the main thread: Explorer's desktop sends our wallpaper window (its child window) messages
+/// while it works and only answers once the main thread has taken them. A main thread waiting
+/// here deadlocks both Wallsong and the desktop (Quit froze them that way in 0.5.8).
+fn put_desktop_back(reason: &str) {
     STAGE.store(STAGE_LEAVING, Ordering::SeqCst);
     #[cfg(windows)]
-    hotkeys::stop();
-    // Desktop icons come back before anything else.
-    apply_icons(false);
-    // Your wallpaper goes back while Wallsong still covers the screen (showing the same picture
-    // on its curtain), so it's already painted underneath when the windows go.
-    #[cfg(windows)]
-    if wallpaper_backup::restore("Wallsong is quitting") {
-        // Explorer paints it a moment after the call returns.
-        std::thread::sleep(Duration::from_millis(200));
+    {
+        hotkeys::stop();
+        // Your wallpaper first, while Wallsong still covers the screen, so it's painted underneath;
+        // then your icon layout, while the icons are still hidden; then the icons.
+        let wallpaper_back = wallpaper_backup::restore(reason);
+        let wallpaper_done = std::time::Instant::now();
+        icon_layout::restore(reason);
+        if wallpaper_back {
+            std::thread::sleep(WALLPAPER_PAINT.saturating_sub(wallpaper_done.elapsed()));
+        }
     }
-    // Your own icon layout, exactly as it was.
-    #[cfg(windows)]
-    icon_layout::restore("Wallsong is quitting");
-    for (label, window) in app.webview_windows() {
-        let _ = label;
+    apply_icons(false);
+    let _ = reason;
+}
+
+/// The updater, just before the installer closes Wallsong (on the updater's own thread, never
+/// the main one; see `put_desktop_back`).
+pub(crate) fn prepare_for_exit(app: &AppHandle) {
+    put_desktop_back("Wallsong is updating");
+    for (_, window) in app.webview_windows() {
         let _ = window.hide();
     }
 }
 
 /// Every way out: the tray, the "…" menu, Settings, Ctrl+Alt+Q and closing the app. The page fades
-/// to the curtain and calls `finish_exit`; if it doesn't within CURTAIN_TIMEOUT, Wallsong goes anyway.
+/// to the curtain (a picture of your wallpaper) while a thread of its own puts your wallpaper back
+/// underneath; once the curtain is up (or CURTAIN_TIMEOUT), the icons come back and Wallsong goes.
+/// The main thread never waits for Explorer here (see `put_desktop_back`).
 pub(crate) fn graceful_quit(app: &AppHandle) {
     if QUITTING.swap(true, Ordering::SeqCst) {
         return;
     }
+    let started = std::time::Instant::now();
+    STAGE.store(STAGE_LEAVING, Ordering::SeqCst);
     CURTAIN_CLOSED.store(false, Ordering::SeqCst);
     let _ = app.emit("app-will-exit", ());
+    diag::log("quit: fading out");
+
+    // Whatever happens below, Wallsong is gone by QUIT_DEADLINE.
+    let backstop = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(QUIT_DEADLINE);
+        diag::log("quit: Explorer hasn't answered in time; leaving anyway (the icon guard finishes)");
+        let handle = backstop.clone();
+        let _ = backstop.run_on_main_thread(move || exit_now(&handle));
+    });
+
     let app = app.clone();
     std::thread::spawn(move || {
-        std::thread::sleep(CURTAIN_TIMEOUT);
+        #[cfg(windows)]
+        hotkeys::stop();
+        // Your wallpaper goes back during the fade, underneath: Wallsong still covers the screen.
+        #[cfg(windows)]
+        let wallpaper_back = wallpaper_backup::restore("Wallsong is quitting");
+        #[cfg(not(windows))]
+        let wallpaper_back = false;
+        let wallpaper_done = started.elapsed();
+        diag::log(format!("quit: wallpaper back after {} ms", wallpaper_done.as_millis()));
+        // Your icon layout alongside, starting while the icons are still hidden. Checking it is the
+        // slow part (Explorer answers each icon in turn), so the icons don't wait for it.
+        let (layout_done, layout_wait) = std::sync::mpsc::channel::<()>();
+        std::thread::spawn(move || {
+            #[cfg(windows)]
+            icon_layout::restore("Wallsong is quitting");
+            let _ = layout_done.send(());
+        });
+        while !CURTAIN_CLOSED.load(Ordering::SeqCst) && started.elapsed() < CURTAIN_TIMEOUT {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        diag::log(format!("quit: curtain up after {} ms", started.elapsed().as_millis()));
+        if wallpaper_back {
+            std::thread::sleep((wallpaper_done + WALLPAPER_PAINT).saturating_sub(started.elapsed()));
+        }
+        // The icons come back over the curtain, then Wallsong's windows go.
+        apply_icons(false);
+        diag::log(format!("quit: icons shown after {} ms", started.elapsed().as_millis()));
+        let _ = layout_wait.recv_timeout(QUIT_DEADLINE.saturating_sub(started.elapsed()));
+        diag::log(format!("quit: desktop back after {} ms", started.elapsed().as_millis()));
         let handle = app.clone();
         let _ = app.run_on_main_thread(move || exit_now(&handle));
     });
 }
 
-/// The quit's clean-up and exit (once): hotkeys and mouse watch off, desktop icons, wallpaper and
-/// icon layout back, windows hidden, then out.
+/// The quit's last step, on the main thread (once): Wallsong's windows hidden, then out.
 fn exit_now(app: &AppHandle) {
     if EXIT_READY.swap(true, Ordering::SeqCst) {
         return;
     }
-    prepare_for_exit(app);
+    for (_, window) in app.webview_windows() {
+        let _ = window.hide();
+    }
     app.exit(0);
 }
 
@@ -1542,11 +1603,9 @@ fn frontend_ready(app: AppHandle) {
 
 /// The page's curtain has faded in: quitting, Wallsong exits now; updating, the installer starts.
 #[tauri::command]
-fn finish_exit(app: AppHandle) {
+fn finish_exit() {
+    // The quit's own thread (or the updater) takes it from here, off the main thread.
     CURTAIN_CLOSED.store(true, Ordering::SeqCst);
-    if QUITTING.load(Ordering::SeqCst) {
-        exit_now(&app);
-    }
 }
 
 /// "Quit Wallsong" in the "…" menu and in Settings.
@@ -2034,13 +2093,17 @@ pub fn run() {
                 return;
             }
         }
-        // Any normal way out shows the icons and puts the wallpaper back (again, harmlessly).
-        if let tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit = event {
-            apply_icons(false);
-            #[cfg(windows)]
-            {
-                wallpaper_backup::restore("Wallsong is exiting");
-                icon_layout::restore("Wallsong is exiting");
+        // A quit has already put the desktop back. Any other way out does it here, on a thread of
+        // its own and waiting only so long: the main thread must not wait on Explorer (see
+        // `put_desktop_back`); the icon guard finishes anything left once Wallsong is gone.
+        if let tauri::RunEvent::Exit = event {
+            if !QUITTING.load(Ordering::SeqCst) {
+                let (done, wait) = std::sync::mpsc::channel();
+                std::thread::spawn(move || {
+                    put_desktop_back("Wallsong is exiting");
+                    let _ = done.send(());
+                });
+                let _ = wait.recv_timeout(EXIT_CLEANUP_WAIT);
             }
         }
     });

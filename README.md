@@ -25,7 +25,7 @@ This is **v0.5.2: performance and efficiency update.** A massive overhaul across
 
 ## Clean view, quitting, and a smooth start and close
 
-- **Clean view** hides the player bar, the icons above it, the dock, the clock and the glow, leaving only the lyrics or the video. Turn it on from the "…" menu, the tray's **Clean view** (ticked while on) or **Ctrl+Alt+H**. Turn it off the same ways, by double-clicking an empty spot on the desktop, or with the **Show controls** pill that appears when the mouse rests near the bottom centre of the screen.
+- **Clean view** hides the player bar, the icons above it, the dock, the clock and the glow, leaving only the lyrics or the video. Turn it on with the crossed-out eye button above the player bar (next to Settings), from the "…" menu, the tray's **Clean view** (ticked while on) or **Ctrl+Alt+H**. Turn it off the same ways, by double-clicking an empty spot on the desktop, or with the **Show controls** pill that appears when the mouse rests near the bottom centre of the screen.
 - **Quit Wallsong** is at the bottom of the "…" menu (in red), at the bottom of Settings, in the tray, and on **Ctrl+Alt+Q**. If another app already uses Ctrl+Alt+H or Ctrl+Alt+Q, the tray tooltip says so.
 - **Start, quit and updates fade.** Wallsong fades in over a picture of your own wallpaper and fades back to it when it closes or updates, so the desktop doesn't flash black.
 

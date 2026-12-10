@@ -19,6 +19,8 @@ export interface IconRowProps {
   onSubmit: () => void;
   onOpenSearch: () => void;
   onOpenSettings: () => void;
+  /** Clean view: everything but the lyrics or the video fades away. */
+  onCleanView: () => void;
   inputRef: React.RefObject<HTMLInputElement | null>;
   collapsed: boolean;
   onCollapse: () => void;
@@ -36,6 +38,7 @@ export const IconRow = memo(function IconRow({
   onSubmit,
   onOpenSearch,
   onOpenSettings,
+  onCleanView,
   inputRef,
   collapsed,
   onCollapse,
@@ -95,6 +98,9 @@ export const IconRow = memo(function IconRow({
         </button>
         <button className="ghost" title="Settings" onClick={onOpenSettings}>
           <Icon name="settings" size={16} />
+        </button>
+        <button className="ghost" title="Clean view (Ctrl+Alt+H)" aria-label="Clean view" onClick={onCleanView}>
+          <Icon name="eyeOff" size={16} />
         </button>
         <button className="ghost" title={collapsed ? "Show the song list" : "Hide the song list"} onClick={onCollapse}>
           <Icon name={collapsed ? "expand" : "collapse"} size={16} />

@@ -1,3 +1,5 @@
+import { useId } from "react";
+
 /** Wallsong's own icon set: simple 24px glyphs, filled with the current text colour. */
 const PATHS = {
   play: "M8 5.5v13l11-6.5z",
@@ -42,14 +44,34 @@ const PATHS = {
   gearCircle:
     "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 1.8a8.2 8.2 0 1 1 0 16.4 8.2 8.2 0 0 1 0-16.4zM11.2 6.5h1.6l.3 1.5.9.4 1.3-.9 1.1 1.1-.9 1.3.4.9 1.5.3v1.6l-1.5.3-.4.9.9 1.3-1.1 1.1-1.3-.9-.9.4-.3 1.5h-1.6l-.3-1.5-.9-.4-1.3.9-1.1-1.1.9-1.3-.4-.9-1.5-.3v-1.6l1.5-.3.4-.9-.9-1.3 1.1-1.1 1.3.9.9-.4zm.8 3.5a2 2 0 1 0 0 4 2 2 0 0 0 0-4z",
   speaker: "M4 9.5h3.5L12 5.5v13l-4.5-4H4zM15 8.5a5 5 0 0 1 0 7l-1.4-1.4a3 3 0 0 0 0-4.2z",
+  eye: "M12 5C7.2 5 3.4 8 2 12c1.4 4 5.2 7 10 7s8.6-3 10-7c-1.4-4-5.2-7-10-7zm0 2c-3.6 0-6.5 2.1-7.8 5 1.3 2.9 4.2 5 7.8 5s6.5-2.1 7.8-5c-1.3-2.9-4.2-5-7.8-5zm0 1.8a3.2 3.2 0 1 0 0 6.4 3.2 3.2 0 0 0 0-6.4z",
 } as const;
 
-export type IconName = keyof typeof PATHS;
+/** Glyphs crossed out by a slash, with a gap cut around it so it stands clear. */
+const CROSSED = { eyeOff: "eye" } as const satisfies Record<string, keyof typeof PATHS>;
+const SLASH = "M4.2 2.8 21.2 19.8 19.8 21.2 2.8 4.2z";
+const SLASH_GAP = "M1.6-1.6 25.6 22.4 22.4 25.6-1.6 1.6z";
+
+export type IconName = keyof typeof PATHS | keyof typeof CROSSED;
 
 export function Icon({ name, size = 18 }: { name: IconName; size?: number }) {
+  const mask = "icon-gap" + useId().replace(/[^\w-]/g, "");
+  if (name in CROSSED) {
+    const glyph = PATHS[CROSSED[name as keyof typeof CROSSED]];
+    return (
+      <svg className="icon" viewBox="0 0 24 24" width={size} height={size} aria-hidden="true">
+        <mask id={mask} maskUnits="userSpaceOnUse" x="0" y="0" width="24" height="24">
+          <rect width="24" height="24" fill="#fff" />
+          <path d={SLASH_GAP} fill="#000" />
+        </mask>
+        <path d={glyph} fill="currentColor" fillRule="evenodd" mask={`url(#${mask})`} />
+        <path d={SLASH} fill="currentColor" />
+      </svg>
+    );
+  }
   return (
     <svg className="icon" viewBox="0 0 24 24" width={size} height={size} aria-hidden="true">
-      <path d={PATHS[name]} fill="currentColor" fillRule="evenodd" />
+      <path d={PATHS[name as keyof typeof PATHS]} fill="currentColor" fillRule="evenodd" />
     </svg>
   );
 }
