@@ -1,16 +1,20 @@
 //! Self-updater backed by GitHub Releases (`latest.json`).
 //!
 //! Keeps one authoritative update status on the Rust core so the tray menu,
-//! the floating notice, and Settings > General all stay in sync. Before Windows
+//! the update popup, and Settings > General all stay in sync. Before Windows
 //! runs the NSIS installer, `prepare_for_exit` restores desktop icons and the
 //! user's wallpaper cleanly.
+//!
+//! The popup is a small always-on-top window above the taskbar's right end
+//! (?view=update, src/update/UpdatePopup.tsx). It opens when an update is ready to
+//! install, and for a check you asked for (tray or Settings) so you see it run.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, State, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
 use crate::settings::Settings;
@@ -23,6 +27,14 @@ const STARTUP_CHECK_DELAY: Duration = Duration::from_secs(6);
 /// desktop. A check is one small request for latest.json.
 #[cfg(not(debug_assertions))]
 const PERIODIC_CHECK_INTERVAL: Duration = Duration::from_secs(3 * 60);
+
+/// The popup's window label, and its size and gap from the screen corner in CSS pixels.
+/// The card inside is a little smaller, so its shadow fits (src/update/updatePopup.css);
+/// the page asks for the height its card needs (`app_update_popup_fit`).
+const POPUP: &str = "update";
+const POPUP_W: f64 = 380.0;
+const POPUP_H: f64 = 90.0;
+const POPUP_GAP: f64 = 4.0;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -46,6 +58,9 @@ pub struct UpdaterState {
     status: Mutex<UpdateStatus>,
     pending: Mutex<Option<PendingUpdate>>,
     checking: AtomicBool,
+    /// The version "Later" was pressed for: background checks don't bring the popup
+    /// back for it until Wallsong restarts. A check you ask for still does.
+    dismissed: Mutex<Option<String>>,
 }
 
 impl UpdaterState {
@@ -63,6 +78,7 @@ impl UpdaterState {
             }),
             pending: Mutex::new(None),
             checking: AtomicBool::new(false),
+            dismissed: Mutex::new(None),
         }
     }
 }
@@ -92,6 +108,82 @@ pub fn start(app: AppHandle) {
     });
     #[cfg(debug_assertions)]
     let _ = app;
+}
+
+/// Opens the update popup above the right end of the taskbar on the main screen, or
+/// leaves it as it is if it's open. It never takes focus from what you're doing.
+fn show_popup(app: &AppHandle) {
+    let window = match app.get_webview_window(POPUP) {
+        Some(w) => w,
+        None => match WebviewWindowBuilder::new(app, POPUP, WebviewUrl::App("index.html?view=update".into()))
+            .title("Wallsong update")
+            .decorations(false)
+            .transparent(true)
+            .shadow(false)
+            .always_on_top(true)
+            .skip_taskbar(true)
+            .resizable(false)
+            .focused(false)
+            .visible(false)
+            .additional_browser_args(crate::BROWSER_ARGS)
+            .build()
+        {
+            Ok(w) => {
+                place_popup(app, &w, POPUP_H);
+                w
+            }
+            Err(_) => return,
+        },
+    };
+    let _ = window.show();
+}
+
+/// Sizes the popup to `height` CSS px and pins its bottom-right corner above the taskbar.
+fn place_popup(app: &AppHandle, window: &tauri::WebviewWindow, height: f64) {
+    let Ok(Some(screen)) = app.primary_monitor() else { return };
+    let scale = screen.scale_factor();
+    let area = screen.work_area();
+    let (w, h) = ((POPUP_W * scale).round() as i32, (height * scale).round() as i32);
+    let gap = (POPUP_GAP * scale).round() as i32;
+    let _ = window.set_size(PhysicalSize::new(w as u32, h as u32));
+    let _ = window.set_position(PhysicalPosition::new(
+        area.position.x + area.size.width as i32 - w - gap,
+        area.position.y + area.size.height as i32 - h - gap,
+    ));
+}
+
+/// The popup's page asks for the height its card needs: a transparent window still takes
+/// clicks, so it's kept no bigger than what it shows.
+#[tauri::command]
+pub async fn app_update_popup_fit(app: AppHandle, height: f64) -> Result<(), String> {
+    if let Some(w) = app.get_webview_window(POPUP) {
+        place_popup(&app, &w, height.clamp(40.0, 240.0));
+    }
+    Ok(())
+}
+
+fn dismissed(app: &AppHandle, version: &str) -> bool {
+    let state = app.state::<UpdaterState>();
+    let dismissed = state.dismissed.lock().map(|d| d.as_deref() == Some(version)).unwrap_or(false);
+    dismissed
+}
+
+/// Closes the update popup. With `later`, the update it showed stays quiet until restart.
+#[tauri::command]
+pub async fn app_update_popup_close(app: AppHandle, later: bool) -> Result<(), String> {
+    if later {
+        let state = app.state::<UpdaterState>();
+        let version = state.status.lock().ok().and_then(|s| s.version.clone());
+        if let Some(v) = version {
+            if let Ok(mut d) = state.dismissed.lock() {
+                *d = Some(v);
+            }
+        }
+    }
+    if let Some(w) = app.get_webview_window(POPUP) {
+        w.close().map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 pub fn trigger_check(app: AppHandle) {
@@ -185,6 +277,9 @@ async fn download_into_state(app: &AppHandle, update: &Update) -> Result<Vec<u8>
 }
 
 pub async fn check_and_maybe_download(app: &AppHandle, download: bool, manual: bool) -> Result<UpdateStatus, String> {
+    if manual {
+        show_popup(app);
+    }
     let state = app.state::<UpdaterState>();
     if state.checking.swap(true, Ordering::SeqCst) {
         return Ok(state.status.lock().map(|s| s.clone()).unwrap_or_else(|_| UpdateStatus {
@@ -274,14 +369,18 @@ pub async fn check_and_maybe_download(app: &AppHandle, download: bool, manual: b
         .map(|guard| matches!(&*guard, Some(p) if p.update.version == version && p.bytes.is_some()))
         .unwrap_or(false);
     if cached_same {
-        return Ok(publish_status(app, |s| {
+        let snap = publish_status(app, |s| {
             s.phase = "ready".into();
-            s.version = Some(version);
+            s.version = Some(version.clone());
             s.current_version = current;
             s.body = body;
             s.date = date;
             s.error = None;
-        }));
+        });
+        if manual || !dismissed(app, &version) {
+            show_popup(app);
+        }
+        return Ok(snap);
     }
 
     if let Ok(mut guard) = state.pending.lock() {
@@ -310,6 +409,9 @@ pub async fn check_and_maybe_download(app: &AppHandle, download: bool, manual: b
                 }
                 if let Ok(s) = state.status.lock() {
                     snap = s.clone();
+                }
+                if manual || !dismissed(app, &version) {
+                    show_popup(app);
                 }
             }
             Err(e) => {
@@ -348,6 +450,8 @@ pub async fn app_update_check(app: AppHandle, manual: Option<bool>, download: Op
 
 #[tauri::command]
 pub async fn app_update_install(app: AppHandle) -> Result<(), String> {
+    // From Settings too: the popup shows the download and "Updating…" until Wallsong restarts.
+    show_popup(&app);
     let (update, cached_bytes) = {
         let state = app.state::<UpdaterState>();
         let guard = state.pending.lock().map_err(|_| "Updater state locked".to_string())?;

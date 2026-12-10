@@ -39,7 +39,6 @@ html[data-view="overlay"] #root {
 .continue,
 .starting { z-index: 2; }
 .toast { z-index: 3; }
-.update-banner { z-index: 3; }
 
 :where(.overlay) button {
   font: inherit;
@@ -384,7 +383,6 @@ html[data-view="overlay"] #root {
 /* With the Dock, cards end 2vh above the icon row that sits on it (--dock-clear, set by Overlay). */
 .overlay.dock-mode .card { bottom: var(--dock-clear); }
 .overlay.dock-mode .toast { bottom: var(--dock-clear); }
-.overlay.dock-mode .update-banner { bottom: calc(var(--dock-clear) + 4.8vh); }
 
 .card-head { display: flex; align-items: center; gap: 0.6vh; padding: 1.2vh 1.4vh 0.4vh; }
 .card-title { flex: 1; font-weight: 600; font-size: 1.05em; padding-left: 0.6vh; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -557,27 +555,6 @@ p.empty { margin: 0; padding: 4vh 2vh; text-align: center; color: var(--muted); 
   animation: pop-in 220ms ease-out;
 }
 
-.update-banner {
-  position: absolute;
-  left: 50%;
-  bottom: calc(14vh + 15vh);
-  transform: translateX(-50%);
-  display: flex;
-  align-items: center;
-  gap: 1.2vh;
-  max-width: 52vw;
-  padding: 0.8vh 1.4vh;
-  border-radius: 999px;
-  background: var(--glass-strong);
-  border: 1px solid var(--line);
-  font-size: 0.9em;
-  backdrop-filter: blur(18px);
-  animation: pop-in 220ms ease-out;
-}
-.update-banner-text { white-space: nowrap; }
-.update-banner-actions { display: inline-flex; gap: 0.6vh; }
-.update-banner-actions .pill-btn { padding: 0.45vh 1.1vh; font-size: 0.9em; }
-
 /* ---------- Settings ---------- */
 
 .settings { display: flex; gap: 1.6vh; height: 100%; }
@@ -631,6 +608,12 @@ p.empty { margin: 0; padding: 4vh 2vh; text-align: center; color: var(--muted); 
 .tp-depth-frame { position: absolute; left: 0; top: 0; width: 100vw; height: 100vh; transform-origin: 0 0; pointer-events: none; }
 /* Globe's live tile: a fixed 400x250 frame scaled into the tile (see GlobePreview). */
 .tp-globe-frame { position: absolute; left: 0; top: 0; transform-origin: 0 0; pointer-events: none; line-height: normal; }
+/* Book: a scrap of the printed page, one lyric in bold with the marker on it. */
+.tp-book { background: #eceef2; }
+.tp-book-page { padding: 0 6%; font-family: Georgia, serif; font-size: 0.62em; line-height: 1.35; text-align: justify; color: rgba(70, 72, 80, 0.78); }
+.tp-book .tp-book-page b { display: inline; font-family: Inter, sans-serif; font-weight: 700; color: #15151b; }
+.tp-book mark { padding: 0 0.1em; border-radius: 0.15em; background: #ffa6c9; color: inherit; }
+.tp-book mark.now { color: #b0123f; }
 .tp-stack b { font-family: Nunito, sans-serif; font-weight: 800; font-size: 0.95em; }
 .tp-drop b { font-family: "Barlow Condensed", sans-serif; font-weight: 800; font-size: 1.05em; text-transform: lowercase; }
 .tp-scrawl b { font-family: "Permanent Marker", cursive; transform: rotate(-6deg); color: #fff; text-shadow: 2px 2px 0 #c2185b; }

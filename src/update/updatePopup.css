@@ -1,0 +1,118 @@
+/* The update popup's own window (?view=update): transparent, 380 CSS px wide, just above the
+   right end of the taskbar (src-tauri/src/updater.rs). The window is fitted to the card's
+   height plus the 12 px of room round it for the shadow (MARGIN in UpdatePopup.tsx). */
+
+html[data-view="update"],
+html[data-view="update"] body,
+html[data-view="update"] #root {
+  background: transparent !important;
+  overflow: hidden;
+}
+
+.up-root {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: flex-end;
+  justify-content: flex-end;
+  padding: 12px;
+  font-family: Inter, "Segoe UI", system-ui, sans-serif;
+  user-select: none;
+}
+
+/* Icon | text | close; the buttons go under the text, like Windows' own notifications. */
+.up-card {
+  position: relative;
+  box-sizing: border-box;
+  width: 100%;
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 12px;
+  row-gap: 10px;
+  padding: 12px 12px 12px 14px;
+  border-radius: 14px;
+  overflow: hidden;
+  background: rgba(26, 26, 32, 0.97);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.35);
+  color: #fff;
+  animation: up-in 240ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+@keyframes up-in {
+  from { opacity: 0; transform: translateY(10px); }
+}
+
+.up-icon { grid-column: 1; grid-row: 1; width: 36px; height: 36px; border-radius: 8px; }
+
+.up-text { grid-column: 2 / 4; grid-row: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.up-title,
+.up-sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* What went wrong can take two lines. */
+.up-sub.wrap {
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+}
+.up-title { font-size: 13px; font-weight: 600; }
+.up-sub { font-size: 12px; color: rgba(255, 255, 255, 0.6); font-variant-numeric: tabular-nums; }
+
+.up-actions { grid-column: 2 / 4; grid-row: 2; display: flex; gap: 6px; }
+.up-actions .up-btn { flex: 1; }
+.up-btn {
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+  font: 600 12px Inter, "Segoe UI", system-ui, sans-serif;
+  cursor: pointer;
+}
+.up-btn:hover { background: rgba(255, 255, 255, 0.16); }
+.up-btn.primary { background: #fff; border-color: transparent; color: #111119; }
+.up-btn.primary:hover { background: rgba(255, 255, 255, 0.86); }
+.up-btn:focus-visible,
+.up-x:focus-visible { outline: 2px solid rgba(255, 255, 255, 0.7); outline-offset: 2px; }
+
+.up-text:has(+ .up-x) { grid-column: 2; }
+.up-x {
+  grid-column: 3;
+  grid-row: 1;
+  align-self: flex-start;
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  cursor: pointer;
+}
+.up-x:hover { background: rgba(255, 255, 255, 0.1); }
+.up-x svg { width: 10px; height: 10px; stroke: rgba(255, 255, 255, 0.7); stroke-width: 1.6; stroke-linecap: round; fill: none; }
+
+/* Along the card's bottom edge: download progress, or the Auto-install countdown running out. */
+.up-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: rgba(255, 255, 255, 0.75);
+  transform-origin: left;
+  transition: transform 300ms linear;
+}
+.up-bar.countdown { animation: up-count linear forwards; }
+@keyframes up-count {
+  from { transform: scaleX(1); }
+  to { transform: scaleX(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .up-card { animation: none; }
+}

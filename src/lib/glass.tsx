@@ -21,6 +21,8 @@ export interface GlassPiece {
   radius: string;
   /** Blur in px (24 for the glass, 30 for the "Starting on" card). */
   blur: number;
+  /** Book style's light glass: plain paper under it, not frosted art. */
+  light?: boolean;
 }
 
 /** Size of the pre-blurred art: stretched over the screen, 64 px already reads as heavy blur. */
@@ -83,15 +85,16 @@ export function GlassPatches({ artwork }: { artwork: string | null }) {
       {pieces.map((p, i) => (
         <i
           key={i}
+          className={p.light ? "light" : undefined}
           style={{
             left: p.x,
             top: p.y,
             width: p.w,
             height: p.h,
             borderRadius: p.radius,
-            backgroundImage: frost ? `linear-gradient(rgba(0, 0, 0, 0.3), rgba(0, 0, 0, 0.3)), url(${frost})` : undefined,
-            backgroundSize: frost ? `100% 100%, ${side}px ${side}px` : undefined,
-            backgroundPosition: frost ? `0 0, ${artX - p.x}px ${artY - p.y}px` : undefined,
+            backgroundImage: frost && !p.light ? `linear-gradient(rgba(0, 0, 0, 0.3), rgba(0, 0, 0, 0.3)), url(${frost})` : undefined,
+            backgroundSize: frost && !p.light ? `100% 100%, ${side}px ${side}px` : undefined,
+            backgroundPosition: frost && !p.light ? `0 0, ${artX - p.x}px ${artY - p.y}px` : undefined,
           }}
         />
       ))}

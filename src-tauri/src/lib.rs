@@ -1001,10 +1001,8 @@ fn build_tray(app: &tauri::App, initial: &Value) -> tauri::Result<()> {
         .on_menu_event(|app, event| match event.id.as_ref() {
             "search" => show_overlay(app, "open-search"),
             "settings" => show_overlay(app, "open-settings"),
-            "updates" => {
-                updater::trigger_check(app.clone());
-                show_overlay(app, "open-updates");
-            }
+            // The check opens the update popup (src-tauri/src/updater.rs) to show how it goes.
+            "updates" => updater::trigger_check(app.clone()),
             "devtools" => {
                 #[cfg(feature = "devtools")]
                 for label in ["wallpaper", "overlay"] {
@@ -1051,8 +1049,9 @@ fn build_tray(app: &tauri::App, initial: &Value) -> tauri::Result<()> {
                 }
             }
             "lyricStyle" => {
-                // Globe <-> the style before it. The main screen's wallpaper works out which and
-                // saves it (src/wallpaper/Wallpaper.tsx); the label follows the saved setting.
+                // Globe -> Book -> the line style used before them -> Globe. The main screen's
+                // wallpaper works out which and saves it (lyricStyleToggle in src/lib/settings.ts);
+                // the label follows the saved setting.
                 let _ = app.emit_to("wallpaper", "lyric-style-toggle", ());
             }
             "spotify" => {
@@ -1706,7 +1705,9 @@ pub fn run() {
             desktop_open_folder,
             updater::app_update_state,
             updater::app_update_check,
-            updater::app_update_install
+            updater::app_update_install,
+            updater::app_update_popup_close,
+            updater::app_update_popup_fit
         ])
         .setup(|app| {
             let handle = app.handle().clone();

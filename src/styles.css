@@ -166,6 +166,23 @@ html, body, #root {
 }
 .clock-compact .clock-colon { margin: 0 0.02em; }
 
+/* Book style (.stage.paper): the screen is a printed page, so the clock is dark ink with a
+   hint of the album colour, and no glow. --ink-soft also darkens the date and the notes. */
+.stage.paper { --ink-soft: rgba(30, 30, 38, 0.6); }
+.stage.paper .clock-time {
+  color: color-mix(in srgb, var(--c1) 20%, #1b1b22);
+  opacity: 0.8;
+  text-shadow: none;
+}
+/* A patch of blank paper behind the clock, so it doesn't tangle with the print running under it. */
+.stage.paper .clock::before {
+  content: "";
+  position: absolute;
+  inset: -18% -55%;
+  z-index: -1;
+  background: radial-gradient(closest-side, #eceef2 58%, rgba(236, 238, 242, 0));
+}
+
 /* ---------- Lyrics ---------- */
 
 .lyrics {
@@ -224,6 +241,9 @@ html, body, #root {
   font-weight: 500;
   color: var(--ink-soft);
 }
+
+.stage.paper .lyrics-note { color: rgba(30, 30, 38, 0.66); }
+.stage.paper .lyrics-note.small { color: var(--ink-soft); }
 
 @keyframes rise {
   from { opacity: 0; transform: translateY(2.5vh) scale(0.96); filter: blur(6px); }
@@ -337,6 +357,8 @@ html, body, #root {
 .glass-patches { position: absolute; inset: 0; z-index: 50; pointer-events: none; }
 /* Frost under the overlay's glass: pre-blurred art (lib/glass.tsx), or dark glass without art. */
 .glass-patches i { position: absolute; background-color: rgba(14, 14, 18, 0.55); background-repeat: no-repeat; }
+/* Book style: under the player bar's light glass, plain paper that hides the print beneath. */
+.glass-patches i.light { background-color: rgba(246, 247, 250, 0.88); }
 
 /* ---------- GPU glow ---------- */
 

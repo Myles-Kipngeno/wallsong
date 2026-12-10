@@ -51,6 +51,36 @@
   border: 1px solid var(--glass-line);
 }
 
+/* Book style: the wallpaper is a printed page, so the pieces that sit on it are light glass with
+   dark ink (the wallpaper puts plain paper under them, lib/glass.tsx). Scoped to those pieces so
+   Settings and the other panels keep their own dark look. */
+.overlay.vu.paper :is(.vu-glass, .vu-starting, .vu-list, .vu-iconrow) {
+  --glass: rgba(255, 255, 255, 0.46);
+  --glass-line: rgba(24, 24, 32, 0.1);
+  --glass-hi: rgba(24, 24, 32, 0.07);
+  --t1: #17171d;
+  --t2: rgba(23, 23, 29, 0.62);
+  --ic: rgba(23, 23, 29, 0.72);
+  /* Text that inherits its colour took the window's white; restate it here. */
+  color: var(--t1);
+}
+.overlay.vu.paper :is(.vu-glass, .vu-starting) { box-shadow: 0 6px 22px rgba(40, 40, 60, 0.1); }
+.overlay.vu.paper .vu-ib.dim { color: rgba(23, 23, 29, 0.32) !important; }
+.overlay.vu.paper .vu-progress-track { background: rgba(23, 23, 29, 0.14); }
+.overlay.vu.paper .vu-progress-fill { background: rgba(23, 23, 29, 0.72); }
+.overlay.vu.paper .vu-volume input[type="range"]::-webkit-slider-runnable-track {
+  background: linear-gradient(90deg, rgba(23, 23, 29, 0.75) var(--v), rgba(23, 23, 29, 0.18) var(--v));
+}
+.overlay.vu.paper .vu-volume input[type="range"]::-webkit-slider-thumb { background: #17171d; box-shadow: none; }
+.overlay.vu.paper .vu-current {
+  background: rgba(255, 255, 255, 0.6);
+  border-color: rgba(24, 24, 32, 0.14);
+  box-shadow: 0 4px 16px rgba(40, 40, 60, 0.12);
+}
+.overlay.vu.paper .vu-thumb { background: rgba(23, 23, 29, 0.4); }
+.overlay.vu.paper .vu-dots button { background: rgba(23, 23, 29, 0.25); }
+.overlay.vu.paper .vu-dots button.on { background: #17171d; }
+
 /* Zero specificity: every piece's own sizes win. */
 :where(.overlay.vu) button { color: inherit; font-family: inherit; }
 
