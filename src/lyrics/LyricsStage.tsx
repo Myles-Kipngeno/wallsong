@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import type { LyricStyle } from "../lib/settings";
 import { currentLineIndex } from "../lib/lrc";
 import { wordsSung, type TimedLine } from "../lib/syllableTiming";
 import { iconGoesFirst, wordIcon, WORD_ICON_PATHS, type WordIconId } from "./wordIcons";
-import { beat } from "../lib/beat";
+import { beat, BeatTracker, WordStepper } from "../lib/beat";
 import { subscribeFrame } from "../lib/frame";
+import { emitLyricWord, type LyricWordOptions } from "../lib/lyricEvents";
 import { emojiFor } from "./emoji";
 import { MotionStage, isMotionStyle, type MotionMode, type MotionOptions } from "./transitions";
 import "./lyrics.css";
@@ -14,17 +15,20 @@ import "./lyrics.css";
  * word times), which line is being sung, how many of its words have been sung
  * so far, and the song clock (for styles that time things between words, like
  * Roll). Cascade, Tape, Orbit, Slam and Mixed are time-driven and drawn by
- * MotionStage (./transitions).
+ * MotionStage (./transitions). The line-by-line style (Stack) is LyricRise
+ * (src/lyrics/rise), drawn by the wallpaper itself.
+ *
+ * Both stages run the shared beat engine (src/lib/beat.ts): word changes land on
+ * the nearest beat or half-beat, kicks give the word being sung a small push,
+ * and each new word is announced for the emoji layer (src/lib/lyricEvents.ts).
  */
 
 export interface StyleProps {
   lines: TimedLine[];
   index: number;
   sung: number;
-  /** Song time for the lyrics (offset and reading lead already applied). */
+  /** Song time for the lyrics (offset and reading lead applied), snapped to the beat like `index` and `sung`. */
   timeMs: () => number;
-  playing?: boolean;
-  syncSeq?: number;
 }
 
 /** Same layout for the same line every time (positions, angles). */
@@ -41,30 +45,6 @@ function seeded(seed: number) {
 const sungWords = (line: TimedLine | undefined, sung: number) => (line ? line.words.slice(0, sung) : []);
 const clean = (w: string) => w.replace(/[.,!?;:"“”]+$/g, "");
 
-// ---------- Stack: the default. Two dim lines above, the current line building word by word. ----------
-
-function Stack({ lines, index, sung }: StyleProps) {
-  const line = lines[index];
-  const previous = lines.slice(Math.max(0, index - 2), index).filter((l) => l.text);
-  return (
-    <section className="ly ly-stack">
-      {previous.map((l, i) => (
-        <p key={`${index}-p${i}`} className="ly-prev">
-          {l.text}
-        </p>
-      ))}
-      <p className="ly-current" key={index}>
-        {line && !line.text ? <span className="ly-note">♪</span> : null}
-        {sungWords(line, sung).map((w, i) => (
-          <span key={i} className="ly-word">
-            {w.text}{" "}
-          </span>
-        ))}
-      </p>
-    </section>
-  );
-}
-
 // ---------- Drop: sung words fall in and pile up, one per row. ----------
 
 function Drop({ lines, index, sung }: StyleProps) {
@@ -76,7 +56,7 @@ function Drop({ lines, index, sung }: StyleProps) {
         const len = clean(w.text).length || 1;
         const size = Math.max(0.55, Math.min(1.5, 4.2 / Math.sqrt(len + 1)));
         return (
-          <span key={i} className="ly-drop-word" style={{ "--s": size } as CSSProperties}>
+          <span key={i} className="ly-drop-word" style={{ "--s": size } as CSSProperties} data-now={i === words.length - 1 || undefined}>
             {clean(w.text)}
           </span>
         );
@@ -103,7 +83,7 @@ function Scrawl({ lines, index, sung }: StyleProps) {
         return (
           <p key={i} className="ly-scrawl-line" style={style}>
             {words.map((w, j) => (
-              <span key={j} className="ly-scrawl-word">
+              <span key={j} className="ly-scrawl-word" data-now={(i === index && j === words.length - 1) || undefined}>
                 {w.text}{" "}
               </span>
             ))}
@@ -122,7 +102,7 @@ function Sweep({ lines, index, sung }: StyleProps) {
   return (
     <section className="ly ly-sweep">
       {word && sung > 0 && (
-        <p key={`${index}-${sung}`} className="ly-sweep-word">
+        <p key={`${index}-${sung}`} className="ly-sweep-word" data-now>
           {clean(word.text)}
         </p>
       )}
@@ -140,7 +120,9 @@ function Tube({ lines, index, sung }: StyleProps) {
       <div className="ly-tube-screen">
         <p className="ly-tube-text" key={index}>
           {sungWords(line, sung).map((w, i) => (
-            <span key={i}>{w.text} </span>
+            <span key={i} data-now={i === sung - 1 || undefined}>
+              {w.text}{" "}
+            </span>
           ))}
           <span className="ly-tube-cursor">▌</span>
         </p>
@@ -158,7 +140,7 @@ function Lens({ lines, index, sung }: StyleProps) {
   return (
     <section className="ly ly-lens">
       {sung > 0 && (
-        <p className="ly-lens-word" key={`${index}-${sung}`}>
+        <p className="ly-lens-word" key={`${index}-${sung}`} data-now>
           {letters.map((ch, i) => {
             const d = mid === 0 ? 0 : Math.abs(i - mid) / (mid + 0.5);
             const bulge = 1.55 - d * d * 0.85;
@@ -181,7 +163,7 @@ function Stretch({ lines, index, sung }: StyleProps) {
   return (
     <section className="ly ly-stretch" key={index}>
       {words.map((w, i) => (
-        <p key={`${sung}-${i}`} className="ly-stretch-word">
+        <p key={`${sung}-${i}`} className="ly-stretch-word" data-now={i === words.length - 1 || undefined}>
           {[...clean(w.text)].map((ch, j) => (
             <span key={j} style={{ "--d": `${j * 90}ms` } as CSSProperties}>
               {ch}
@@ -224,6 +206,7 @@ function Stars({ lines, index, sung }: StyleProps) {
           key={`${n.line}-${n.word}`}
           className={`ly-star${n === active ? " active" : ""}${n.line < index ? " old" : ""}${n.big ? " big" : ""}`}
           style={{ left: `${n.x}vw`, top: `${n.y}vh` }}
+          data-now={n === active || undefined}
         >
           <i className="ly-star-dot" />
           {n.text}
@@ -248,7 +231,19 @@ function Chat({ lines, index, sung }: StyleProps) {
         if (i === index && !words.length) return null;
         return (
           <div key={i} className={`ly-bubble${mine ? " mine" : ""}${i === index ? " now" : ""}`}>
-            {words.map((w) => w.text).join(" ")}
+            {i === index ? (
+              <>
+                {words
+                  .slice(0, -1)
+                  .map((w) => `${w.text} `)
+                  .join("")}
+                <span className="ly-bubble-word" data-now>
+                  {words[words.length - 1].text}
+                </span>
+              </>
+            ) : (
+              words.map((w) => w.text).join(" ")
+            )}
           </div>
         );
       })}
@@ -274,7 +269,7 @@ function Icons({ lines, index, sung }: StyleProps) {
       {words.map((w, i) => {
         const icon = iconFor(w.text);
         return (
-          <span key={i} className={`ly-icon-word${i === words.length - 1 ? " active" : ""}`}>
+          <span key={i} className={`ly-icon-word${i === words.length - 1 ? " active" : ""}`} data-now={i === words.length - 1 || undefined}>
             {clean(w.text)}
             {icon && <em className="ly-icon">{icon}</em>}
           </span>
@@ -367,7 +362,7 @@ const ROLL_START: RollState = { cur: -1, next: false, idle: false, blocks: [] };
 
 type RollSlot = "leaving" | "prev" | "current" | "next";
 
-function RollGlyph({ word, slot, block, out }: { word: RollWord; slot: RollSlot; block: boolean; out?: boolean }) {
+function RollGlyph({ word, slot, block, out, now }: { word: RollWord; slot: RollSlot; block: boolean; out?: boolean; now?: boolean }) {
   const icon = word.icon && (
     <svg className="roll-icon" viewBox="0 0 24 24" aria-hidden="true">
       {WORD_ICON_PATHS[word.icon].map((d, i) => (
@@ -377,7 +372,7 @@ function RollGlyph({ word, slot, block, out }: { word: RollWord; slot: RollSlot;
   );
   const first = !!word.icon && iconGoesFirst(word.icon);
   return (
-    <span className={`roll-word roll-${slot}${block ? "" : " noblock"}${out ? " out" : ""}`}>
+    <span className={`roll-word roll-${slot}${block ? "" : " noblock"}${out ? " out" : ""}`} data-now={now || undefined}>
       {first && icon}
       <span className="roll-core">
         <span className="roll-glyphs">{word.text}</span>
@@ -390,21 +385,20 @@ function RollGlyph({ word, slot, block, out }: { word: RollWord; slot: RollSlot;
   );
 }
 
-function Roll({ lines, timeMs, playing = true, syncSeq = 0 }: StyleProps) {
+function Roll({ lines, timeMs }: StyleProps) {
   const words = useMemo(() => rollWords(lines), [lines]);
   const reduced = usePrefersReducedMotion();
   const [state, setState] = useState<RollState>(ROLL_START);
+  const section = useRef<HTMLElement>(null);
 
   useEffect(() => {
     setState(ROLL_START);
   }, [words]);
 
+  // Every frame, from the beat-snapped clock (ClassicStage), so each roll lands on the beat.
+  // Nothing re-renders unless the word, the block or the idle dimming changes.
   useEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    let safety: ReturnType<typeof setInterval> | null = null;
-
     const update = () => {
-      if (timer) clearTimeout(timer);
       const t = timeMs();
       const cur = rollWordAt(words, t);
       const upcoming = words[cur + 1];
@@ -415,39 +409,23 @@ function Roll({ lines, timeMs, playing = true, syncSeq = 0 }: StyleProps) {
         const blocks = showsBlock && !s.blocks.includes(cur + 1) ? [...s.blocks.slice(1 - ROLL_BLOCK_MEMORY), cur + 1] : s.blocks;
         return s.cur === cur && s.next === next && s.idle === idle && s.blocks === blocks ? s : { cur, next, idle, blocks };
       });
-
-      if (!playing) return;
-
-      const candidates: number[] = [];
-      if (upcoming) {
-        const blockTime = upcoming.startMs - ROLL_BLOCK_LEAD_MS;
-        if (blockTime > t) candidates.push(blockTime);
-        if (upcoming.startMs > t) candidates.push(upcoming.startMs);
-      }
-      if (cur >= 0 && !idle) {
-        const idleTime = words[cur].startMs + ROLL_IDLE_MS;
-        if (idleTime > t) candidates.push(idleTime);
-      }
-      if (cur < 0 && words.length > 0) {
-        const firstBlock = words[0].startMs - ROLL_BLOCK_LEAD_MS;
-        if (firstBlock > t) candidates.push(firstBlock);
-        if (words[0].startMs > t) candidates.push(words[0].startMs);
-      }
-      if (candidates.length > 0) {
-        const nextWakeMs = Math.min(...candidates);
-        const delay = Math.max(10, nextWakeMs - t);
-        if (delay < 1100) timer = setTimeout(update, delay);
-      }
     };
-
     update();
-    if (playing) safety = setInterval(update, 1000);
+    return subscribeFrame(update);
+  }, [words, timeMs, reduced]);
 
-    return () => {
-      if (timer) clearTimeout(timer);
-      if (safety) clearInterval(safety);
-    };
-  }, [words, timeMs, reduced, playing, syncSeq]);
+  // Announce each word that rolls in (not seeks) for the emoji layer; words that carry their
+  // own little picture here don't get a second one.
+  const said = useRef(-1);
+  useLayoutEffect(() => {
+    const cur = state.cur;
+    const before = said.current;
+    said.current = cur;
+    const word = words[cur];
+    if (!word || cur !== before + 1 || word.icon) return;
+    // Read most of the way through the roll, then ride along for the rest of it.
+    emitLyricWord(word.text, section.current?.querySelector("[data-now]") ?? null, { settleMs: 150, follow: true, place: "side" });
+  }, [state.cur, words]);
 
   const { cur, next, idle, blocks } = state;
   const fast = cur >= 0 && words[cur]?.fast;
@@ -464,10 +442,10 @@ function Roll({ lines, timeMs, playing = true, syncSeq = 0 }: StyleProps) {
       { slot: "next", i: next ? cur + 1 : -1, out: false },
     ];
     return (
-      <section className={className}>
+      <section className={className} ref={section}>
         {items.map(({ slot, i, out }) => {
           const word = at(i);
-          return word && <RollGlyph key={`${slot}-${i}-${out ? "o" : "i"}`} word={word} slot={slot} block={false} out={out} />;
+          return word && <RollGlyph key={`${slot}-${i}-${out ? "o" : "i"}`} word={word} slot={slot} block={false} out={out} now={slot === "current" && !out} />;
         })}
       </section>
     );
@@ -480,21 +458,21 @@ function Roll({ lines, timeMs, playing = true, syncSeq = 0 }: StyleProps) {
     ["next", next ? cur + 1 : -1],
   ];
   return (
-    <section className={className}>
+    <section className={className} ref={section}>
       {slots.map(([slot, i]) => {
         const word = at(i);
-        return word && <RollGlyph key={i} word={word} slot={slot} block={blocks.includes(i)} />;
+        return word && <RollGlyph key={i} word={word} slot={slot} block={blocks.includes(i)} now={slot === "current"} />;
       })}
     </section>
   );
 }
 
-// The globe (src/lyrics/globe), the book (src/lyrics/book) and depth (src/lyrics/depth) are
-// drawn by the wallpaper itself: they need the song, not these lines.
-type ClassicStyle = Exclude<LyricStyle, MotionMode | "globe" | "book" | "depth">;
+// The globe (src/lyrics/globe), the book (src/lyrics/book), depth (src/lyrics/depth) and the
+// line-by-line style, Stack (LyricRise, src/lyrics/rise), are drawn by the wallpaper itself:
+// they need the song, not these lines.
+type ClassicStyle = Exclude<LyricStyle, MotionMode | "globe" | "book" | "depth" | "stack">;
 
 const STYLES: Record<ClassicStyle, (p: StyleProps) => React.ReactElement> = {
-  stack: Stack,
   drop: Drop,
   scrawl: Scrawl,
   sweep: Sweep,
@@ -507,101 +485,173 @@ const STYLES: Record<ClassicStyle, (p: StyleProps) => React.ReactElement> = {
   roll: Roll,
 };
 
+/**
+ * Where each style's emoji goes next to the sung word (src/components/LyricEmojis.tsx): beside
+ * it for styles that show one big word at a time, riding along for words that move after they
+ * land, and a little later for words that fly or wipe in. Roll announces its own words.
+ */
+const EMOJI_AT: Record<Exclude<ClassicStyle, "roll">, LyricWordOptions> = {
+  drop: { settleMs: 260, follow: true },
+  scrawl: { settleMs: 120 },
+  sweep: { settleMs: 120, place: "side" },
+  tube: {},
+  lens: { settleMs: 120, place: "side" },
+  // Both words are rebuilt on every word, so there's no waiting for this one to settle.
+  stretch: { place: "side" },
+  stars: { settleMs: 80 },
+  chat: { follow: true },
+  icons: { follow: true },
+};
+
 const DEFAULT_MOTION: MotionOptions = { size: 1, orbitLook: "flat", albumColours: false, accent: "#ff3d14", secondary: "#e6c02c" };
 
 interface StageProps {
   lines: TimedLine[];
-  style: Exclude<LyricStyle, "globe" | "book" | "depth">;
+  style: Exclude<LyricStyle, "globe" | "book" | "depth" | "stack">;
   /** Song time for the lyrics (offset and reading lead already applied). */
   timeMs: () => number;
-  playing?: boolean;
-  syncSeq?: number;
   className?: string;
   /** Text size, Orbit look and colours for the motion styles. */
   motion?: MotionOptions;
+  /** Bass level 0..1, read every frame (kicks are found in it when there's no beat counter). */
+  getPulse?: () => number;
+  /** The native beat detector's counter: goes up by one on every kick. */
+  getBeatCount?: () => number;
 }
 
 export function LyricsStage({ motion = DEFAULT_MOTION, ...props }: StageProps) {
   if (isMotionStyle(props.style)) {
     return (
       <div className={`lyrics-stage ${props.className ?? ""}`}>
-        <MotionStage lines={props.lines} mode={props.style} timeMs={props.timeMs} options={motion} />
+        <MotionStage lines={props.lines} mode={props.style} timeMs={props.timeMs} options={motion} getPulse={props.getPulse} getBeatCount={props.getBeatCount} />
       </div>
     );
   }
-  return <ClassicStage {...props} style={props.style} />;
+  // Each style gets its own beat engine and word clock.
+  return <ClassicStage key={props.style} {...props} style={props.style} />;
 }
 
-/** Watches the song time and re-renders only when the line or the sung word changes. */
-function ClassicStage({ lines, style, timeMs, playing = true, syncSeq = 0, className = "" }: Omit<StageProps, "style" | "motion"> & { style: ClassicStyle }) {
+/** A word of the song for the beat engine, in seconds. */
+interface StageWord {
+  text: string;
+  start: number;
+  /** When the next word of its line starts, or the line ends. */
+  end: number;
+}
+
+function stageWords(lines: TimedLine[]): StageWord[] {
+  const out: StageWord[] = [];
+  for (const line of lines) {
+    line.words.forEach((w, i) => {
+      const start = w.startMs / 1000;
+      const end = Math.max(start + 0.12, (line.words[i + 1]?.startMs ?? line.endMs) / 1000);
+      out.push({ text: w.text, start, end });
+    });
+  }
+  return out;
+}
+
+/** The word being shown and how its clock runs: see `snapped`. */
+interface SnapClock {
+  /** A seek or a new song: the song's own time is shown as it is. */
+  jump: boolean;
+  /** Start of the word being shown, the song time it started showing at, and the next word's start (s). */
+  start: number;
+  shownAt: number;
+  next: number;
+}
+
+/**
+ * Song time (s) as the styles see it: the word being shown starts when the beat engine moved
+ * on to it (on a beat, up to 0.1 s early or 0.14 s late), runs at the song's pace from there,
+ * and never reaches the next word before the engine does. Lines start with their first word,
+ * so they change on the beat too.
+ */
+function snapped(c: SnapClock, t: number): number {
+  const tv = c.jump ? t : c.start + (t - c.shownAt);
+  return Math.min(tv, c.next - 0.001);
+}
+
+/** Line styles' frame loop: the beat engine, the word being sung, the kick push and the word's progress. */
+function ClassicStage({ lines, style, timeMs, getPulse, getBeatCount, className = "" }: Omit<StageProps, "style" | "motion"> & { style: ClassicStyle }) {
   const [pos, setPos] = useState({ index: -1, sung: 0 });
   const stageRef = useRef<HTMLDivElement>(null);
+  const words = useMemo(() => stageWords(lines), [lines]);
+  const live = useRef({ getPulse, getBeatCount });
+  live.current = { getPulse, getBeatCount };
+  const clock = useRef<SnapClock>({ jump: true, start: 0, shownAt: 0, next: Infinity });
+  /** What the last change of word was, for the emoji announcement. */
+  const change = useRef<"step" | "jump" | null>(null);
+  /** The beat-snapped clock in ms, for styles that time things between words (Roll). */
+  const beatTimeMs = useCallback(() => snapped(clock.current, timeMs() / 1000) * 1000, [timeMs]);
 
   useEffect(() => {
-    let lastL = "";
-    let lastF = "";
-    return subscribeFrame(() => {
-      const el = stageRef.current;
-      if (!el) return;
-      const l = beat.level.toFixed(2);
-      const f = beat.flash.toFixed(2);
-      if (l !== lastL) {
-        lastL = l;
-        el.style.setProperty("--level", l);
-      }
-      if (f !== lastF) {
-        lastF = f;
-        el.style.setProperty("--flash", f);
-      }
-    }, 15);
-  }, []);
+    const still = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const beats = new BeatTracker();
+    const stepper = new WordStepper();
+    clock.current = { jump: true, start: 0, shownAt: 0, next: Infinity };
+    let last = performance.now();
+    const css = { level: "", flash: "", punch: "", p: "" };
+    let nowEl: HTMLElement | null = null;
+    const put = (el: HTMLElement, prop: keyof typeof css, v: string) => {
+      if (css[prop] === v) return;
+      css[prop] = v;
+      el.style.setProperty(`--${prop}`, v);
+    };
 
-  useEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    let safety: ReturnType<typeof setInterval> | null = null;
-
-    const update = () => {
-      if (timer) clearTimeout(timer);
-      const t = timeMs();
-      const index = currentLineIndex(lines, t);
-      const sung = index >= 0 ? wordsSung(lines[index], t) : 0;
+    return subscribeFrame((now) => {
+      const dt = Math.min(0.1, Math.max(0, (now - last) / 1000));
+      last = now;
+      const t = timeMs() / 1000;
+      const { getPulse, getBeatCount } = live.current;
+      const beatNow = beats.update(now, dt, getPulse, getBeatCount);
+      const changed = words.length ? stepper.update(now, t, words, beats, beatNow) : null;
+      if (changed) change.current = changed;
+      const w = words[stepper.k];
+      if (w) clock.current = { jump: stepper.stepAt < 0, start: w.start, shownAt: stepper.shownAt, next: words[stepper.k + 1]?.start ?? Infinity };
+      const tv = snapped(clock.current, t);
+      const index = currentLineIndex(lines, tv * 1000);
+      const sung = index >= 0 ? wordsSung(lines[index], tv * 1000) : 0;
       setPos((p) => (p.index === index && p.sung === sung ? p : { index, sung }));
 
-      if (!playing) return;
-
-      let nextTargetMs: number | null = null;
-      if (index < 0) {
-        if (lines.length > 0) nextTargetMs = lines[0].timeMs;
-      } else {
-        const line = lines[index];
-        if (sung < line.words.length) {
-          nextTargetMs = line.words[sung].startMs;
-        } else if (index + 1 < lines.length) {
-          nextTargetMs = lines[index + 1].timeMs;
+      const el = stageRef.current;
+      if (!el) return;
+      put(el, "level", beat.level.toFixed(2));
+      put(el, "flash", beat.flash.toFixed(2));
+      put(el, "punch", still.matches ? "0" : beats.punch.toFixed(3));
+      // How far through the word being sung (0..1), on that word's own element.
+      if (!nowEl?.isConnected || !nowEl.hasAttribute("data-now")) {
+        nowEl = el.querySelector<HTMLElement>("[data-now]");
+        css.p = "";
+      }
+      if (nowEl && w) {
+        const p = Math.min(1, Math.max(0, (tv - w.start) / Math.min(1.6, w.end - w.start)));
+        const v = p.toFixed(2);
+        if (v !== css.p) {
+          css.p = v;
+          nowEl.style.setProperty("--p", v);
         }
       }
+    });
+  }, [lines, words, timeMs]);
 
-      if (nextTargetMs !== null) {
-        const delay = Math.max(10, nextTargetMs - t);
-        if (delay < 1100) timer = setTimeout(update, delay);
-      }
-    };
-
-    update();
-    if (playing) safety = setInterval(update, 1000);
-
-    return () => {
-      if (timer) clearTimeout(timer);
-      if (safety) clearInterval(safety);
-    };
-  }, [lines, timeMs, playing, syncSeq]);
+  // A new word was stepped to (not a seek): announce it for the emoji layer. Icons already
+  // shows a little picture next to some words; those don't get a second one.
+  useLayoutEffect(() => {
+    const was = change.current;
+    change.current = null;
+    if (was !== "step" || style === "roll") return;
+    const word = lines[pos.index]?.words[pos.sung - 1];
+    if (!word || (style === "icons" && iconFor(word.text))) return;
+    emitLyricWord(word.text, stageRef.current?.querySelector("[data-now]") ?? null, EMOJI_AT[style]);
+  }, [pos, style, lines]);
 
   // Roll runs its own clock, so it can show the first word's block before the first line starts.
   if (pos.index < 0 && style !== "roll") return null;
-  const Style = STYLES[style] ?? Stack;
+  const Style = STYLES[style] ?? Drop;
   return (
     <div ref={stageRef} className={`lyrics-stage ${className}`} aria-live="polite">
-      <Style lines={lines} index={pos.index} sung={pos.sung} timeMs={timeMs} playing={playing} syncSeq={syncSeq} />
+      <Style lines={lines} index={pos.index} sung={pos.sung} timeMs={beatTimeMs} />
     </div>
   );
 }

@@ -4,7 +4,7 @@ import type { MusicItem, SessionInfo, WsState } from "../lib/types";
 import { Icon } from "./icons";
 import type { Open } from "./Overlay";
 import { isLiked, MorePopover, SleepPopover, SourcePopover, sourceLabel, TimingPopover, toggleLike, VolumePopover } from "./popovers";
-import { Art, command, formatTime, getWsState, livePosition } from "./shared";
+import { command, formatTime, getWsState, livePosition, TrackArt } from "./shared";
 import { subscribeFrame } from "../lib/frame";
 
 type Popover = Extract<Open, "source" | "more" | "timing" | "sleep" | "volume">;
@@ -203,7 +203,7 @@ export const PlayerBar = memo(function PlayerBar({
 
         <div className="now">
           <button className="now-art" onClick={(e) => track && onOpenPlayer(e.currentTarget)} disabled={!track} title="Open the player">
-            <Art src={track?.artwork} size="3.2vh" />
+            <TrackArt track={track} size="3.2vh" />
           </button>
           <div className="now-text">
             <span className="now-title">{track?.title ?? "Not playing"}</span>

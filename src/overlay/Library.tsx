@@ -3,7 +3,7 @@ import type { Settings } from "../lib/settings";
 import type { MusicItem, SessionInfo, WsState } from "../lib/types";
 import { Icon } from "./icons";
 import type { Open } from "./Overlay";
-import { Art, byline, command } from "./shared";
+import { Art, byline, command, TrackArt } from "./shared";
 
 type ListKind = "next" | "history" | "liked";
 
@@ -84,7 +84,7 @@ export const ContinuePlaying = memo(function ContinuePlaying({
 
       {track && (
         <div className="continue-now">
-          <Art src={track.artwork} size="4.6vh" />
+          <TrackArt track={track} size="4.6vh" />
           <div className="row-text">
             <span className="row-title">{track.title}</span>
             <span className="row-sub">{track.artists.join(", ")}</span>
@@ -142,7 +142,7 @@ export function NowStarting({ ws }: { ws: WsState | null }) {
   if (!shownFor || !ws?.track) return null;
   return (
     <div className="starting" key={shownFor}>
-      <Art src={ws.track.artwork} size="16vh" />
+      <TrackArt track={ws.track} size="16vh" />
       <span className="starting-title">{ws.track.title}</span>
       <span className="starting-sub">{ws.track.artists.join(", ")}</span>
       <span className="starting-pill">

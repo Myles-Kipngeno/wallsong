@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import "@fontsource/inter/800.css";
 import "./LyricDepth.css";
 import { buildTimedLines, type LyricLineIn } from "../lib/wordTiming";
+import { emitLyricWord } from "../lib/lyricEvents";
 
 // The "Depth" lyric style: a tunnel of words, one word at a time.
 //
@@ -260,6 +261,7 @@ export function LyricDepth({ lines, getTime, getPulse, getBeatCount, songEnd }: 
           m.departed.set(m.k, now);
           m.k += 1;
           m.stepStart = now;
+          emitLyricWord(words[m.k].text, wordEls.current.get(m.k) ?? null, { settleMs: 120, place: "side" });
         }
       }
       // Creep: how far into the current word we are, eased, as a small push toward the next.

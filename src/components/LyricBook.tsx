@@ -3,6 +3,7 @@ import "@fontsource/inter/700.css";
 import "./LyricBook.css";
 import { buildTimedLines, lineAt, type LyricLineIn } from "../lib/wordTiming";
 import { buildManuscript } from "../lib/bookText";
+import { emitLyricWord } from "../lib/lyricEvents";
 
 // The book lyric style.
 //
@@ -116,6 +117,7 @@ export function LyricBook({ lines, getTime, songEnd, songKey }: LyricBookProps) 
   }, [pieces, sung, fontSize, W]);
 
   const motion = useRef({
+    announced: "",
     x: NaN,
     y: NaN,
     zoom: ZOOM_FROM,
@@ -177,6 +179,12 @@ export function LyricBook({ lines, getTime, songEnd, songKey }: LyricBookProps) 
       const progress = t < word.start ? 0 : Math.min(1, (t - word.start) / Math.max(0.05, word.end - word.start));
       const box = boxes.current.get(`${li}:${k}`);
       if (!box) return;
+      const said = `${li}:${k}`;
+      if (t >= word.start && said !== m.announced) {
+        const settle = m.announced.split(":")[0] === String(li) ? 0 : 260;
+        m.announced = said;
+        emitLyricWord(word.text, wordEls.current.get(said) ?? null, { settleMs: settle, follow: true });
+      }
       const targetX = box.x + box.w * progress;
       const targetY = box.y;
 

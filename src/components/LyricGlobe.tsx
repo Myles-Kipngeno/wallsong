@@ -3,6 +3,7 @@ import "@fontsource/inter/800.css";
 import "@fontsource/inter/300.css";
 import "./LyricGlobe.css";
 import { buildTimedLines, type LyricLineIn, type TimedLine } from "../lib/wordTiming";
+import { emitLyricWord } from "../lib/lyricEvents";
 
 // The lyric globe.
 //
@@ -256,6 +257,7 @@ export function LyricGlobe({ lines, getTime, label, getPulse, radius, songEnd }:
   const wordEls = useRef(new Map<number, HTMLSpanElement>());
 
   const motion = useRef({
+    announced: -1,
     spin: 0,
     roll: center,
     fresh: true,
@@ -308,6 +310,11 @@ export function LyricGlobe({ lines, getTime, label, getPulse, radius, songEnd }:
       const k = wordAt(ribbon, t);
       const focus = ribbon[Math.max(0, k)];
       const active = k >= 0 && t < ribbon[k].end ? k : -1;
+      if (active >= 0 && active !== m.announced) {
+        m.announced = active;
+        // The word's own span has no box (display: contents): its last piece marks its top-right corner.
+        emitLyricWord(ribbon[active].text, wordEls.current.get(active)?.lastElementChild ?? null, { settleMs: 140 });
+      }
       const band = focus.band;
 
       // Snap sideways to the word being sung; roll to its band. Seeks and

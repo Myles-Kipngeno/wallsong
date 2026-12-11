@@ -1,0 +1,95 @@
+/* The Rise lyric style: lines rising in a wave, the current one filling word by word. */
+.rise {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+  font-family: Inter, system-ui, sans-serif;
+  font-weight: 800;
+  line-height: 1.12;
+  letter-spacing: -0.02em;
+  color: #fff;
+}
+
+/* Moved up and down by the frame loop. */
+.rise__row {
+  position: absolute;
+  left: 50%;
+  top: var(--anchor);
+  text-align: center;
+  will-change: transform;
+}
+
+/* Small push on each kick (current row only). */
+.rise__kick {
+  transform-origin: 50% 50%;
+}
+
+/* Brightness, size and softness by distance from the current line. */
+.rise__line {
+  transform-origin: 50% 50%;
+  transition:
+    opacity 420ms ease,
+    transform 520ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    filter 520ms ease;
+  text-shadow: 0 0.04em 0.18em rgba(0, 0, 0, 0.35);
+}
+.rise__line[data-dist="0"] { opacity: 1; transform: scale(1); filter: none; }
+.rise__line[data-dist="1"] { opacity: 0.46; transform: scale(0.93); filter: blur(0.4px); }
+.rise__line[data-dist="2"] { opacity: 0.3; transform: scale(0.9); filter: blur(1.1px); }
+.rise__line[data-dist="3"] { opacity: 0.18; transform: scale(0.88); filter: blur(1.8px); }
+.rise__line[data-dist="4"] { opacity: 0.08; transform: scale(0.86); filter: blur(2.4px); }
+.rise__line[data-dist="-1"] { opacity: 0.3; transform: scale(0.93); filter: blur(0.6px); }
+.rise__line[data-dist="-2"] { opacity: 0.14; transform: scale(0.9); filter: blur(1.5px); }
+.rise__line[data-dist="-3"] { opacity: 0.05; transform: scale(0.88); filter: blur(2.2px); }
+.rise__line[data-dist="far"] { opacity: 0; transform: scale(0.86); }
+
+/* Each word: a dim base with a white copy on top, revealed left to right as it's sung. */
+.rise__word {
+  position: relative;
+  display: inline-block;
+  color: rgba(255, 255, 255, 0.36);
+  transition: transform 320ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  --p: 0;
+}
+.rise__word::after {
+  content: attr(data-w);
+  position: absolute;
+  left: 0;
+  top: 0;
+  color: #fff;
+  clip-path: inset(-0.2em calc(100% - var(--p) * 100%) -0.2em -0.2em);
+}
+.rise__word[data-s="sung"] { --p: 1; transform: translateY(-0.035em); }
+.rise__word[data-s="now"] { transform: translateY(-0.035em); }
+
+/* Lines other than the current one show whole and evenly, dimmed by the line. */
+.rise__line:not([data-dist="0"]) .rise__word { color: #fff; transform: none; }
+.rise__line:not([data-dist="0"]) .rise__word::after { content: none; }
+
+/* The current line's sung words glow a little. */
+.rise__line[data-dist="0"] .rise__word::after {
+  text-shadow: 0 0 0.35em rgba(255, 255, 255, 0.35);
+}
+
+/* Instrumental gap: three dots. */
+.rise__line--dots {
+  display: inline-flex;
+  gap: 0.32em;
+  padding: 0.2em 0;
+}
+.rise__dot {
+  width: 0.34em;
+  height: 0.34em;
+  border-radius: 50%;
+  background: #fff;
+  opacity: 0.3;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rise__line,
+  .rise__word {
+    transition: none;
+  }
+}

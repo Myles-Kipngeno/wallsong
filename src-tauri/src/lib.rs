@@ -17,6 +17,7 @@
 //! - the icon guard, a second wallsong.exe started through Explorer, gives the
 //!   desktop icons back however this process ends (see main.rs).
 
+mod cover;
 mod diag;
 mod lyrics;
 mod meta;
@@ -57,9 +58,9 @@ mod spotify;
 #[cfg(windows)]
 mod volume;
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use serde::Serialize;
@@ -184,6 +185,15 @@ fn tick_background(app: &AppHandle, background: &str) {
         let _ = items.blur.set_checked(background == "blur");
         let _ = items.shine.set_checked(background == "shine");
     }
+}
+
+/// The tray's "Lyric emojis" checkbox.
+struct LyricEmojisMenuItem(CheckMenuItem<Wry>);
+
+/// Emojis next to sung words like love, home or fire, in every lyric style; on unless turned
+/// off (as in src/lib/settings.ts).
+fn lyric_emojis_value(settings: &Value) -> bool {
+    settings["lyrics"]["emojis"].as_bool().unwrap_or(true)
 }
 
 /// The tray's "Connect Spotify..." / "Disconnect Spotify" item (relabelled by spotify.rs).
@@ -656,6 +666,13 @@ fn apply_settings(app: &AppHandle, old: Option<&Value>, value: &Value) {
     let background_changed = old.map_or(true, |o| background_value(o) != background_value(value));
     if background_changed {
         tick_background(app, background_value(value));
+    }
+
+    let emojis_changed = old.map_or(true, |o| lyric_emojis_value(o) != lyric_emojis_value(value));
+    if emojis_changed {
+        if let Some(item) = app.try_state::<LyricEmojisMenuItem>() {
+            let _ = item.0.set_checked(lyric_emojis_value(value));
+        }
     }
 }
 
@@ -1180,6 +1197,7 @@ fn build_tray(app: &tauri::App, initial: &Value) -> tauri::Result<()> {
     let restore_icons = MenuItem::with_id(app, "restoreIcons", "Restore my icon layout", true, None::<&str>)?;
     let devtools = MenuItem::with_id(app, "devtools", "Open devtools", true, None::<&str>)?;
     let lyric_style = MenuItem::with_id(app, "lyricStyle", lyric_style_menu_label(lyric_style_value(initial)), true, None::<&str>)?;
+    let lyric_emojis = CheckMenuItem::with_id(app, "lyricEmojis", "Lyric emojis", true, lyric_emojis_value(initial), None::<&str>)?;
     let background_now = background_value(initial);
     let background_blur = CheckMenuItem::with_id(app, "background:blur", "Blur", true, background_now == "blur", None::<&str>)?;
     let background_shine = CheckMenuItem::with_id(app, "background:shine", "Shine", true, background_now == "shine", None::<&str>)?;
@@ -1194,11 +1212,12 @@ fn build_tray(app: &tauri::App, initial: &Value) -> tauri::Result<()> {
     let quit_item = MenuItem::with_id(app, "quit", "Quit Wallsong (Ctrl+Alt+Q)", true, None::<&str>)?;
     let menu = Menu::with_items(
         app,
-        &[&search, &settings, &updates, &toggle, &clean_view, &icons, &restore_icons, &devtools, &lyric_style, &background, &spotify_item, &quit_item],
+        &[&search, &settings, &updates, &toggle, &clean_view, &icons, &restore_icons, &devtools, &lyric_style, &lyric_emojis, &background, &spotify_item, &quit_item],
     )?;
     app.manage(CleanViewMenuItem(clean_view));
     app.manage(IconsMenuItem(icons));
     app.manage(LyricStyleMenuItem(lyric_style));
+    app.manage(LyricEmojisMenuItem(lyric_emojis));
     app.manage(BackgroundMenuItems { blur: background_blur, shine: background_shine });
     app.manage(SpotifyMenuItem(spotify_item));
     let mut tray = TrayIconBuilder::with_id("wallsong")
@@ -1259,6 +1278,20 @@ fn build_tray(app: &tauri::App, initial: &Value) -> tauri::Result<()> {
                 // wallpaper works out which and saves it (lyricStyleToggle in src/lib/settings.ts);
                 // the label follows the saved setting.
                 let _ = app.emit_to("wallpaper", "lyric-style-toggle", ());
+            }
+            "lyricEmojis" => {
+                // Same path as a change made in Settings: save, tell every window, apply. The tick
+                // follows the saved setting, whatever the click did to it.
+                let next = !lyric_emojis_value(&app.state::<Settings>().get());
+                if let Some(item) = app.try_state::<LyricEmojisMenuItem>() {
+                    let _ = item.0.set_checked(next);
+                }
+                let app = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Err(e) = change_settings(&app, &json!({ "lyrics": { "emojis": next } })) {
+                        log::warn!("couldn't change the lyric emojis setting: {e}");
+                    }
+                });
             }
             id @ ("background:blur" | "background:shine") => {
                 // Same path as a change made in Settings: save, tell every window, apply. The
@@ -1524,6 +1557,27 @@ async fn yt_album(browse_id: String) -> Result<ytmusic::AlbumPage, String> {
 async fn fetch_lyrics(key: String, title: String, artist: String, album: String, duration_ms: u64) -> Option<lyrics::Lyrics> {
     let (title, artist) = meta::clean(&title, &artist);
     lyrics::fetch(&key, &title, &artist, &album, duration_ms).await
+}
+
+/// Cover lookups under way, by song. Every window (wallpaper, mirrors, controls, mini player)
+/// asks for the same song at the same moment; the first one looks it up and the others wait
+/// for it, then get the answer from cover.rs's cache instead of asking the web again.
+static COVER_LOOKUPS: Mutex<Option<HashMap<String, Arc<tauri::async_runtime::Mutex<()>>>>> = Mutex::new(None);
+
+/// The song's real cover, looked up by title and artist (iTunes, then Deezer), as a data URL.
+/// For songs whose player hands over a browser's logo or nothing (src/lib/songArt.ts).
+#[tauri::command]
+async fn lookup_cover(title: String, artist: String, album: Option<String>) -> Option<String> {
+    let key = format!("{}\n{}", title.trim().to_lowercase(), artist.trim().to_lowercase());
+    let gate = {
+        let mut guard = COVER_LOOKUPS.lock().unwrap_or_else(|e| e.into_inner());
+        let lookups = guard.get_or_insert_with(HashMap::new);
+        // Forget finished lookups (nobody else holds their gate).
+        lookups.retain(|_, g| Arc::strong_count(g) > 1);
+        lookups.entry(key).or_default().clone()
+    };
+    let _turn = gate.lock().await;
+    cover::find_cover(&title, &artist, album.as_deref()).await
 }
 
 static IMAGE_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
@@ -1986,6 +2040,7 @@ pub fn run() {
             yt_album,
             fetch_lyrics,
             fetch_image,
+            lookup_cover,
             settings_get,
             settings_set,
             displays,

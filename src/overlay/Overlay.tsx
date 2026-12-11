@@ -4,7 +4,7 @@ import type { GlassPiece } from "../lib/glass";
 import { setFramePaused } from "../lib/frame";
 import { inTauri } from "../lib/native";
 import { usePalette } from "../lib/palette";
-import { useSongArt } from "../lib/songArt";
+import { useTrackArt } from "../lib/songArt";
 import { saveSettings, useSettings, type DockItem } from "../lib/settings";
 import { useUpdateState } from "../lib/updater";
 import { CLEAN_FADE_MS, readCleanView, writeCleanView } from "../lib/cleanView";
@@ -192,7 +192,7 @@ export default function Overlay() {
   const workArea = useWorkArea();
   const lyric = useLyricLine();
   // Album colours only from real song art, as on the wallpaper (lib/songArt.ts).
-  const [c1, c2, c3] = usePalette(useSongArt(ws?.track?.artwork, ws?.track?.artists[0] ?? "", ws?.track?.album ?? ""));
+  const [c1, c2, c3] = usePalette(useTrackArt(ws?.track));
   /** The tile (or bar art) the player card grows out of when it opens. */
   const [playerFrom, setPlayerFrom] = useState<HTMLElement | null>(null);
   const [stack, setStack] = useState<View[]>([]);

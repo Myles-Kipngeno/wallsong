@@ -18,6 +18,8 @@ import { LyricsStage } from "../lyrics/LyricsStage";
 import { GlobeStage } from "../lyrics/globe/GlobeStage";
 import { BookStage } from "../lyrics/book/BookStage";
 import { DepthStage, useCovered } from "../lyrics/depth/DepthStage";
+import { RiseStage } from "../lyrics/rise/RiseStage";
+import { LyricEmojis } from "../components/LyricEmojis";
 import { DEBUG_CLEAN, LYRICS_DEBUG, LyricsDebug, type MotionOptions } from "../lyrics/transitions";
 import { setDesktopDebug } from "../lib/desktopDebug";
 import { contentHeight } from "../lib/shelfLayout";
@@ -140,7 +142,6 @@ function Scene({
   videoHost,
   timeMs,
   playing,
-  syncSeq,
   audioError,
   glass = false,
   cleanView,
@@ -153,17 +154,17 @@ function Scene({
   videoHost: React.RefObject<HTMLDivElement | null>;
   timeMs: () => number;
   playing: boolean;
-  syncSeq: number;
   audioError: string | null;
   /** Blur under the overlay's glass pieces (the screen the overlay is on). */
   glass?: boolean;
   /** Clean view: only the lyrics (or the video and its backdrop); the clock, glow and glass fade away. */
   cleanView: boolean;
 }) {
-  // Only real song art reaches the backgrounds and the album colours: a browser's own logo or a
-  // site's icon counts as no artwork (lib/artCheck.ts). The small cover on the player stays as sent.
-  const realArt = useSongArt(track?.artwork, track?.artists[0] ?? "", track?.album ?? "");
-  const palette = usePalette(realArt);
+  // The song's picture for the backgrounds and the album colours: the player's art when it is
+  // real song art, otherwise the cover looked up by title and artist, otherwise none. A browser's
+  // own logo or a site's icon is never used (lib/songArt.ts).
+  const songArt = useSongArt(track?.artwork ?? undefined, track?.title ?? "", track?.artists.join(", ") ?? "", track?.album ?? "");
+  const palette = usePalette(songArt.art);
   const [c1, c2, c3] = palette;
   const background = URL_BACKGROUND ?? settings.background;
   const covered = useCovered();
@@ -219,9 +220,9 @@ function Scene({
       {!clean &&
         !paper &&
         (background === "shine" ? (
-          <Shine art={realArt} colors={palette} getPulse={bassLevel} getBeatCount={kickCount} playing={playing} active={!covered && !withVideo} />
+          <Shine art={songArt.art} colors={palette} getPulse={bassLevel} getBeatCount={kickCount} playing={playing} active={!covered && !withVideo} />
         ) : (
-          <Backdrop artwork={realArt ?? null} />
+          <Backdrop artwork={songArt.art ?? null} />
         ))}
       <div className={`video-layer${withVideo && !clean ? " on" : ""}`} aria-hidden="true">
         <div ref={videoHost} className="video-host" />
@@ -243,17 +244,22 @@ function Scene({
       )}
       {withWords && ly.visible && !LYRICS_DEBUG && (
         <>
-          {lyrics.kind === "synced" && lyricStyle !== "globe" && lyricStyle !== "book" && lyricStyle !== "depth" && (
-            <LyricsStage lines={lyrics.lines} style={lyricStyle} timeMs={timeMs} playing={playing} syncSeq={syncSeq} motion={motion} />
+          {/* The line-by-line style (Stack): lines rising in a wave, the current one filling word by word. */}
+          {lyrics.kind === "synced" && lyricStyle === "stack" && <RiseStage lines={lyrics.raw} track={track} timeMs={timeMs} />}
+          {lyrics.kind === "synced" && lyricStyle !== "globe" && lyricStyle !== "book" && lyricStyle !== "depth" && lyricStyle !== "stack" && (
+            <LyricsStage lines={lyrics.lines} style={lyricStyle} timeMs={timeMs} motion={motion} getPulse={bassLevel} getBeatCount={kickCount} />
           )}
           {lyrics.kind === "instrumental" && <p className="lyrics-note">♪</p>}
           {track && lyrics.kind === "none" && <p className="lyrics-note small">No lyrics for this song</p>}
           {track && lyrics.kind === "plain" && <p className="lyrics-note small">Only unsynced lyrics found</p>}
+          {/* Emojis next to sung words (love, home, fire...), for every style: above the lyrics,
+              under the controls (their own window). Tray > Lyric emojis turns them off. */}
+          {lyrics.kind === "synced" && <LyricEmojis enabled={ly.emojis} getPulse={bassLevel} getBeatCount={kickCount} />}
         </>
       )}
       {settings.glow.visible && !clean && !paper && extras.mounted && <GlowCanvas settings={settings.glow} palette={palette} playing={playing} />}
       {audioError && extras.mounted && <p className="status">Glow can't hear the music: {audioError}</p>}
-      {glass && !clean && extras.mounted && <GlassPatches artwork={realArt ?? null} />}
+      {glass && !clean && extras.mounted && <GlassPatches artwork={songArt.art ?? null} />}
     </main>
   );
 }
@@ -268,7 +274,6 @@ export function Wallpaper() {
   const [track, setTrack] = useState<NowTrack | null>(null);
   const [showVideo, setShowVideo] = useState(false);
   const [playing, setPlaying] = useState(false);
-  const [syncSeq, setSyncSeq] = useState(0);
   const [lyrics, setLyrics] = useState<LyricsState>({ kind: "none" });
   const [audioError, setAudioError] = useState<string | null>(null);
 
@@ -302,7 +307,6 @@ export function Wallpaper() {
       setShowVideo((was) => (c.mode === "wallsong" && c.visual === "video") || (betweenSongs && was));
       setTrack(c.track);
       setPlaying(c.isPlaying());
-      setSyncSeq(c.syncRevision());
       const key = c.track?.key ?? null;
       if (key === trackKey.current) return;
       trackKey.current = key;
@@ -395,7 +399,6 @@ export function Wallpaper() {
         videoHost={videoHost}
         timeMs={timeMs}
         playing={playing}
-        syncSeq={syncSeq}
         audioError={audioError}
         glass
         cleanView={cleanView}
@@ -413,7 +416,6 @@ export function Mirror({ displayKey }: { displayKey: string }) {
   const settings = useSettings();
   const cleanView = useCleanView();
   const [state, setState] = useState<WsState | null>(null);
-  const [syncSeq, setSyncSeq] = useState(0);
   const [lyrics, setLyrics] = useState<LyricsState>({ kind: "none" });
   const videoHost = useRef<HTMLDivElement>(null);
   const latest = useRef<WsState | null>(null);
@@ -429,16 +431,6 @@ export function Mirror({ displayKey }: { displayKey: string }) {
     let disposed = false;
     const keep = (off: () => void) => (disposed ? off() : offs.push(off));
     on<WsState>("ws-state", (s) => {
-      const prev = latest.current;
-      if (
-        prev &&
-        (prev.offsetMs !== s.offsetMs ||
-          prev.playing !== s.playing ||
-          prev.track?.key !== s.track?.key ||
-          Math.abs(s.positionMs - (prev.positionMs + (prev.playing ? Math.max(0, s.sampledAtMs - prev.sampledAtMs) : 0))) > 650)
-      ) {
-        setSyncSeq((n) => n + 1);
-      }
       latest.current = s;
       setState(s);
     }).then(keep);
@@ -526,7 +518,6 @@ export function Mirror({ displayKey }: { displayKey: string }) {
       videoHost={videoHost}
       timeMs={timeMs}
       playing={state?.playing ?? false}
-      syncSeq={syncSeq}
       audioError={null}
       cleanView={cleanView}
     />

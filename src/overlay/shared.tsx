@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { call, on, send } from "../lib/bus";
 import { inTauri } from "../lib/native";
-import type { AlbumPage, ArtistPage, MusicItem, SearchResults, SessionInfo, WsCmd, WsState } from "../lib/types";
+import { useTrackArt } from "../lib/songArt";
+import type { AlbumPage, ArtistPage, MusicItem, NowTrack, SearchResults, SessionInfo, WsCmd, WsState } from "../lib/types";
 import { demoAlbum, demoArtist, demoSearch } from "./demo";
 
 export function command(cmd: WsCmd): void {
@@ -100,6 +101,15 @@ export function Art({
   const style = { width: size, height: size, borderRadius: round ? "50%" : undefined };
   if (!src || failed) return <div className={`art art-empty ${className}`} style={style} aria-hidden="true" />;
   return <img className={`art ${className}`} style={style} src={src} alt="" loading="lazy" onError={() => setFailed(true)} />;
+}
+
+/**
+ * The playing song's cover: the player's art when it is real song art, otherwise the cover
+ * looked up by title and artist, otherwise the empty tile (lib/songArt.ts). Never a browser's
+ * or app's own logo.
+ */
+export function TrackArt({ track, ...art }: { track: NowTrack | null | undefined; size: number | string; round?: boolean; className?: string }) {
+  return <Art src={useTrackArt(track)} {...art} />;
 }
 
 /** "Daft Punk, Pharrell" or the subtitle YouTube Music gave. */

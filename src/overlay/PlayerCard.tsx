@@ -3,7 +3,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { call, on, send } from "../lib/bus";
 import { inTauri } from "../lib/native";
 import { mixedLuminance, usePalette } from "../lib/palette";
-import { useSongArt } from "../lib/songArt";
+import { useTrackArt } from "../lib/songArt";
 import { CARD_LAYOUTS, saveSettings, useSettings, type CardLayout, type Settings } from "../lib/settings";
 import type { LyricLineNow, WsState } from "../lib/types";
 import { Icon, type IconName } from "./icons";
@@ -233,7 +233,7 @@ function CardContent({ layout, ws, settings, lyric, onPopover, onExpand, onSearc
   const durationMs = track?.durationMs ?? 0;
   const title = track?.title ?? "Not playing";
   const artist = track?.artists.join(", ") ?? "Search, or play something in another app";
-  const art = track?.artwork ?? null;
+  const art = useTrackArt(track) ?? null;
 
   const volume = useVolume(ws);
 
@@ -624,7 +624,7 @@ export function MiniPlayer() {
   const sessions = useSessions();
   const lyric = useLyricLine();
   // Album colours only from real song art, as on the wallpaper (lib/songArt.ts).
-  const [c1, c2, c3] = usePalette(useSongArt(ws?.track?.artwork, ws?.track?.artists[0] ?? "", ws?.track?.album ?? ""));
+  const [c1, c2, c3] = usePalette(useTrackArt(ws?.track));
   // Card sizes are shares of the screen, not of this small window.
   const svh = window.screen.height / 100;
   const margin = MINI_MARGIN * svh;

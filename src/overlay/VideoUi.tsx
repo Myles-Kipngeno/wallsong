@@ -6,7 +6,8 @@ import { Icon } from "./icons";
 import type { Open } from "./Overlay";
 import { useLike, useSeekBar, useVolume } from "./playerControls";
 import { activeService, SERVICES, ServiceIcon, serviceById, type ServiceId } from "./services";
-import { api, Art, byline, command, formatTime } from "./shared";
+import { api, Art, byline, command, formatTime, TrackArt } from "./shared";
+import { useTrackArt } from "../lib/songArt";
 import "./videoUi.css";
 
 /**
@@ -61,8 +62,9 @@ export const SongList = memo(function SongList({
   const [scrolling, setScrolling] = useState(false);
   const scrollTimer = useRef<number | undefined>(undefined);
   const track = ws?.track ?? null;
+  const trackArt = useTrackArt(track);
   const items: MusicItem[] = list === "next" ? (ws?.queue ?? []) : list === "history" ? [...(ws?.history ?? [])].reverse() : likedItems(settings);
-  const collage = [track?.artwork ?? null, ...items.map((i) => i.thumbnail)].filter(Boolean).slice(0, 4) as string[];
+  const collage = [trackArt ?? null, ...items.map((i) => i.thumbnail)].filter(Boolean).slice(0, 4) as string[];
   const sub =
     list === "next"
       ? track
@@ -141,7 +143,7 @@ export const SongList = memo(function SongList({
         <div ref={scroller} className="vu-list-scroll" onScroll={onScroll}>
           {track && (
             <div className="vu-row-item vu-current" style={rowStyle(0)}>
-              <Art src={track.artwork} size="var(--row-art)" />
+              <TrackArt track={track} size="var(--row-art)" />
               <span className="vu-row-text">
                 <span className="vu-row-title">{track.title}</span>
                 <span className="vu-row-sub">{track.artists.join(", ")}</span>
@@ -302,7 +304,7 @@ export const VideoBar = memo(function VideoBar(p: VideoBarProps) {
         </button>
 
         <button className="vu-art" onClick={(e) => track && p.onOpenPlayer(e.currentTarget)} disabled={!track} title="Open the player">
-          <Art src={track?.artwork} size="var(--bar-art)" />
+          <TrackArt track={track} size="var(--bar-art)" />
         </button>
         <span className="vu-now">
           <span className="vu-now-title">{track?.title ?? "Not Playing"}</span>

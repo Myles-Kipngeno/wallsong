@@ -16,60 +16,14 @@
 
 .ly { position: absolute; inset: 0; }
 
-/* ---------- Stack ---------- */
+/* The line-by-line style (Stack) is LyricRise: src/components/LyricRise.css. */
 
-.ly-stack {
-  top: 41vh;
-  bottom: auto;
-  left: 50%;
-  right: auto;
-  width: min(34vw, 900px);
-  transform: translateX(-50%);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  text-align: center;
-  gap: 0.35vh;
-}
-
-.ly-prev {
-  margin: 0;
-  font-family: var(--ly-font);
-  font-weight: var(--ly-weight);
-  font-size: calc(3vh * var(--ly-size, 1));
-  line-height: 1.15;
-  color: var(--ly-sec);
-  opacity: 0.45;
-  filter: blur(0.8px);
-  transition: opacity 400ms;
-}
-.ly-prev:first-child:not(:last-of-type) { opacity: 0.3; }
-
-.ly-current {
-  margin: 4vh 0 0;
-  font-family: var(--ly-font);
-  font-weight: var(--ly-weight);
-  font-size: calc(5.2vh * var(--ly-size, 1));
-  line-height: 1.12;
-  min-height: 1.12em;
-  text-shadow:
-    0 0 calc(10px + var(--level) * 22px) color-mix(in srgb, var(--ly-hi) 55%, transparent),
-    0 2px 14px rgba(0, 0, 0, 0.55);
-}
-
-.ly-word {
-  display: inline-block;
-  white-space: pre;
-  animation: word-in 380ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
-}
-
+/* Words coming in (Icons). */
 @keyframes word-in {
   0% { opacity: 0; transform: translateX(0.55em); filter: blur(7px); color: var(--ly-hi); }
   55% { opacity: 1; filter: blur(1px); }
   100% { opacity: 1; transform: none; filter: blur(0); color: inherit; }
 }
-
-.ly-note { opacity: 0.7; }
 
 /* ---------- Drop ---------- */
 
@@ -455,6 +409,85 @@
 @keyframes icon-pop { from { transform: scale(0) rotate(-30deg); } }
 
 @keyframes fade-in { from { opacity: 0; } }
+
+/* ---------- Beat and progress (every style above, and Roll) ----------
+   LyricsStage's frame loop runs the shared beat engine (src/lib/beat.ts) and writes, only
+   when they change:
+     --punch  on the stage: 1 on a kick, settling back to 0 (stays 0 with reduced motion)
+     --p      on the word being sung ([data-now]): how far through it the song is, 0..1
+   The pushes use the individual scale/translate properties, so they add to the styles' own
+   transforms and entrance animations instead of replacing them. */
+
+/* Drop: the word that just landed bounces on the kick and starts in the highlight colour. */
+.ly-drop-word[data-now] {
+  scale: calc(1 + var(--punch, 0) * 0.07);
+  color: color-mix(in srgb, var(--ly-hi) calc((1 - var(--p, 1)) * 70%), var(--ly-text));
+}
+
+/* Scrawl: the word being written is still wet (highlight), then dries; it jumps on the kick. */
+.ly-scrawl-word[data-now] {
+  scale: calc(1 + var(--punch, 0) * 0.08);
+  color: color-mix(in srgb, var(--ly-hi) calc((1 - var(--p, 1)) * 80%), var(--ly-text));
+}
+
+/* Sweep: the highlight fills the huge word left to right as it's sung; a small push on the kick. */
+.ly-sweep-word[data-now] {
+  scale: calc(1 + var(--punch, 0) * 0.035);
+  background: linear-gradient(90deg, var(--ly-hi) calc(var(--p, 0) * 100% - 40%), var(--ly-text) calc(var(--p, 0) * 100% + 20%));
+  -webkit-background-clip: text;
+  background-clip: text;
+}
+
+/* Tube: the set thumps on the kick; the word being typed warms up to full brightness. */
+.ly-tube-screen { scale: calc(1 + var(--punch, 0) * 0.012); }
+.ly-tube-text [data-now] { opacity: calc(0.55 + var(--p, 1) * 0.45); }
+
+/* Lens: the bulge swells on the kick; the word lights up in the highlight colour. */
+.ly-lens-word[data-now] {
+  scale: calc(1 + var(--punch, 0) * 0.06);
+  color: color-mix(in srgb, var(--ly-hi) calc((1 - var(--p, 1)) * 60%), var(--ly-text));
+}
+
+/* Stretch: the newest word stretches a little further on the kick; its fill rises as it's sung. */
+.ly-stretch-word[data-now] { scale: calc(1 + var(--punch, 0) * 0.05); }
+.ly-stretch-word[data-now] span {
+  background: linear-gradient(180deg, var(--ly-text) calc(var(--p, 1) * 55%), var(--ly-hi));
+  -webkit-background-clip: text;
+  background-clip: text;
+}
+
+/* Stars: the star being sung pulses on the kick and its dot glows brighter through the word. */
+.ly-star[data-now] { scale: calc(1 + var(--punch, 0) * 0.08); }
+.ly-star[data-now] .ly-star-dot { box-shadow: 0 0 calc(10px + var(--p, 0) * 16px) var(--ly-hi); }
+
+/* Chat: the newest message bumps on the kick; the word just typed shows in the highlight colour. */
+.ly-bubble.now { scale: calc(1 + var(--punch, 0) * 0.025); transform-origin: 0% 100%; }
+.ly-bubble.mine.now { transform-origin: 100% 100%; }
+.ly-bubble-word[data-now] { color: color-mix(in srgb, var(--ly-hi) calc((1 - var(--p, 1)) * 60%), #fff); }
+.ly-bubble.mine .ly-bubble-word[data-now] { color: color-mix(in srgb, #1a1a24 calc((1 - var(--p, 1)) * 45%), #fff); }
+
+/* Icons: the underlined word hops on the kick; its underline draws across as it's sung. */
+.ly-icon-word.active {
+  text-decoration: none;
+  background: linear-gradient(var(--ly-hi), var(--ly-hi)) 0 100% / calc(var(--p, 1) * 100%) 0.12em no-repeat;
+}
+.ly-icon-word[data-now] { translate: 0 calc(var(--punch, 0) * -0.6vh); }
+
+/* Roll: the word in the middle swells on the kick; a thin line under it fills as it's sung. */
+.roll-current[data-now] .roll-core { scale: calc(1 + var(--punch, 0) * 0.05); }
+.roll-current[data-now] .roll-core::after {
+  content: "";
+  position: absolute;
+  left: 0.04em;
+  right: 0.04em;
+  bottom: 0.02em;
+  height: 0.045em;
+  border-radius: 0.03em;
+  background: var(--roll-bottom);
+  opacity: 0.7;
+  transform-origin: 0 50%;
+  transform: scaleX(var(--p, 0));
+}
 
 /* ---------- Roll ---------- */
 /* One big word at a time on a centred column. Slot centres, as shares of screen

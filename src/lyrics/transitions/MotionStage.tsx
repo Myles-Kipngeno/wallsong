@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef } from "react";
+import { BeatTracker, WordStepper } from "../../lib/beat";
 import { subscribeFrame } from "../../lib/frame";
+import { emitLyricWord } from "../../lib/lyricEvents";
 import type { TimedLine } from "../../lib/syllableTiming";
 import { FRAME, rotate, type Camera, type DrawItem, type MotionOptions, type Scene, type Stage } from "./engine";
 import { ensureFonts, fontsVersion, onFontsChange } from "./fonts";
@@ -11,6 +13,13 @@ import "./transitions.css";
 const SVGNS = "http://www.w3.org/2000/svg";
 /** Speed blur: 0.35 × pixels moved in the last 1/30 s, along the movement (capped per item). */
 const BLUR_PER_PX = 0.35;
+/** The whole stage grows this much on a kick (shared beat engine's punch), settling back. */
+const KICK_SCALE = 0.02;
+/** Reduced motion: each word is shown this far (s) into its own animation, already settled. */
+const STILL_SETTLE = 0.45;
+
+/** A word as compared on screen: lowercase letters and digits only. */
+const plain = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 let uid = 0;
 
 interface Node {
@@ -202,6 +211,18 @@ class Renderer {
     }
   }
 
+  /** The element drawing `text` (the biggest, clearest copy), for the emoji layer. */
+  elementFor(scene: Scene, text: string): HTMLElement | null {
+    const want = plain(text);
+    if (!want) return null;
+    let best: DrawItem | null = null;
+    for (const it of scene.items) {
+      if (it.kind !== "text" || it.opacity < 0.3 || plain(it.text ?? "") !== want) continue;
+      if (!best || it.size * it.opacity > best.size * best.opacity) best = it;
+    }
+    return best ? (this.nodes.get(best.key)?.el ?? null) : null;
+  }
+
   destroy() {
     this.root.replaceChildren();
     this.nodes.clear();
@@ -218,15 +239,25 @@ export interface MotionStageProps {
   /** Draw once (gallery tiles) instead of every frame. */
   still?: boolean;
   className?: string;
+  /**
+   * Bass level 0..1 and the native kick counter (either is enough). With them (the wallpaper,
+   * not the gallery tiles or the debug view) word changes land on the beat, each kick gives the
+   * words a small push, and each new word is announced for the emoji layer.
+   */
+  getPulse?: () => number;
+  getBeatCount?: () => number;
 }
 
 /** Draws a motion lyric style: every frame, the scene for the current song time. */
-export function MotionStage({ lines, mode, timeMs, options, still = false, className = "" }: MotionStageProps) {
+export function MotionStage({ lines, mode, timeMs, options, still = false, className = "", getPulse, getBeatCount }: MotionStageProps) {
   const ref = useRef<HTMLDivElement>(null);
   const tl = useMemo(() => buildTimeline(lines), [lines]);
   const plan = useMemo(() => makePlan(tl, mode), [tl, mode]);
   const opts = useRef(options);
   const redraw = useRef<() => void>(() => {});
+  const live = useRef({ getPulse, getBeatCount });
+  live.current = { getPulse, getBeatCount };
+  const onBeat = !still && !!(getPulse || getBeatCount);
 
   useEffect(() => {
     opts.current = options;
@@ -239,14 +270,53 @@ export function MotionStage({ lines, mode, timeMs, options, still = false, class
     let W = host.clientWidth;
     let H = host.clientHeight;
     let last = "";
+    // The beat engine (onBeat only): which word is shown, and since when.
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const beats = new BeatTracker();
+    const stepper = new WordStepper();
+    let beatAt = performance.now();
+    let kickCss = "";
+    let announce = false;
+    /** Song time as the styles see it: the word being shown starts when the beat engine moved on to it. */
+    const shownTime = (t: number): number => {
+      if (!onBeat || !tl.words.length) return t;
+      const w = tl.words[stepper.k];
+      const next = tl.words[stepper.k + 1];
+      let tv = stepper.stepAt < 0 ? t : w.start + (t - stepper.shownAt);
+      // Reduced motion: no flying in, the word just shows up where it lands.
+      if (reduce.matches && tv >= w.start) tv = Math.max(tv, w.start + STILL_SETTLE);
+      return next ? Math.min(tv, next.start - 0.001) : tv;
+    };
     const draw = (force: boolean) => {
       const o = opts.current;
-      const t = timeMs() / 1000;
+      const t = shownTime(timeMs() / 1000);
       const key = `${t}|${W}|${H}|${o.size}|${o.orbitLook}|${o.albumColours}|${o.accent}|${o.secondary}|${fontsVersion()}`;
       if ((!force && key === last) || W === 0 || H === 0) return;
       last = key;
       const stage: Stage = { W, H, size: o.size, orbitLook: o.orbitLook, album: o.albumColours ? { accent: o.accent, secondary: o.secondary } : null };
-      renderer.draw(sceneAt(t, tl, plan, stage), sceneAt(t - FRAME, tl, plan, stage), W, H);
+      const scene = sceneAt(t, tl, plan, stage);
+      renderer.draw(scene, sceneAt(t - FRAME, tl, plan, stage), W, H);
+      if (announce) {
+        announce = false;
+        const word = tl.words[stepper.k];
+        if (word) emitLyricWord(word.text, renderer.elementFor(scene, word.text), { settleMs: 120, follow: true });
+      }
+    };
+    /** Every frame: the beat engine moves on to the next word on a beat, and the kick push. */
+    const frame = (now: number) => {
+      if (onBeat && tl.words.length) {
+        const dt = Math.min(0.1, Math.max(0, (now - beatAt) / 1000));
+        beatAt = now;
+        const { getPulse, getBeatCount } = live.current;
+        const kick = beats.update(now, dt, getPulse, getBeatCount);
+        if (stepper.update(now, timeMs() / 1000, tl.words, beats, kick) === "step") announce = true;
+        const k = beats.punch > 0 && !reduce.matches ? (1 + KICK_SCALE * beats.punch).toFixed(4) : "";
+        if (k !== kickCss) {
+          kickCss = k;
+          host.style.scale = k;
+        }
+      }
+      draw(false);
     };
     redraw.current = () => draw(true);
     const ro = new ResizeObserver(() => {
@@ -258,7 +328,7 @@ export function MotionStage({ lines, mode, timeMs, options, still = false, class
     const offFonts = onFontsChange(() => draw(true));
     void ensureFonts();
     draw(true);
-    const offFrame = still ? () => {} : subscribeFrame(() => draw(false));
+    const offFrame = still ? () => {} : subscribeFrame(frame);
     return () => {
       redraw.current = () => {};
       ro.disconnect();
@@ -266,7 +336,7 @@ export function MotionStage({ lines, mode, timeMs, options, still = false, class
       offFrame();
       renderer.destroy();
     };
-  }, [tl, plan, timeMs, still]);
+  }, [tl, plan, timeMs, still, onBeat]);
 
   return <div ref={ref} className={`lt-stage ${className}`} aria-hidden="true" />;
 }

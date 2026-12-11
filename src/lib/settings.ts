@@ -96,6 +96,8 @@ export interface Settings {
     albumColours: boolean;
     /** The line style used before Globe, Book or Depth, for the tray's "Lyric style" item to come back to. */
     previousStyle: LyricStyle;
+    /** Emojis pop up next to sung words like love, home or fire, in every style (tray > Lyric emojis). */
+    emojis: boolean;
   };
   clock: {
     visible: boolean;
@@ -193,6 +195,7 @@ export const DEFAULT_SETTINGS: Settings = {
     orbitLook: "flat",
     albumColours: false,
     previousStyle: "stack",
+    emojis: true,
   },
   clock: { visible: true, layout: "tall", font: "antonio", size: 1, hours: "12", showDate: true },
   glow: {

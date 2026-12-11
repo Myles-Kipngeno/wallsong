@@ -1,7 +1,7 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import type { WsState } from "../../lib/types";
 import { Icon } from "../icons";
-import { Art, command, formatTime, getWsState } from "../shared";
+import { Art, command, formatTime, getWsState, TrackArt } from "../shared";
 import { subscribeFrame } from "../../lib/frame";
 import { useSeekBar } from "../playerControls";
 
@@ -125,7 +125,7 @@ export const NowPlayingTile = memo(function NowPlayingTile({
   return (
     <div className="dk-np">
       <button className="dk-np-open" onClick={openCard} title="Open the player">
-        <Art src={track.artwork} size="5.2vh" className="dk-np-art" />
+        <TrackArt track={track} size="5.2vh" className="dk-np-art" />
       </button>
       <div className="dk-np-text">
         <button className="dk-np-open" onClick={openCard} title="Open the player">
