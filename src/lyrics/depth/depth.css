@@ -1,0 +1,9 @@
+/* The Depth lyric style on the wallpaper (DepthStage.tsx). The tunnel itself: src/components/LyricDepth.css. */
+
+/* The whole screen: the word that was just sung drops off the bottom edge. */
+.depth-stage {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}

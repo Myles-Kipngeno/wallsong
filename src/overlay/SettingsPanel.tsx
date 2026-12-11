@@ -1,6 +1,5 @@
-import { Depth } from "../lyrics/depth";
-import type { LineLike } from "../lyrics/depth/words";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { LyricDepth } from "../components/LyricDepth";
 import { LyricGlobe } from "../components/LyricGlobe";
 import type { LyricLineIn } from "../lib/wordTiming";
 import { MotionStage, TIMELINES, isMotionStyle, type MotionMode, type MotionOptions } from "../lyrics/transitions";
@@ -613,8 +612,9 @@ const TILE_FRAMES: Record<MotionMode, { timeline: string; timeMs: () => number }
   mixed: { timeline: "mixed", timeMs: () => 4500 },
 };
 
-const DEPTH_SAMPLE: LineLike[] = [{ text: "your words fly up to the stars", startMs: 0 }];
-const DEPTH_WORDS = DEPTH_SAMPLE[0].text.split(" ").length;
+/** One word every 0.9 s, looping. */
+const DEPTH_SAMPLE: LyricLineIn[] = "your words fly up to the stars".split(" ").map((text, i) => ({ time: i * 0.9, text }));
+const DEPTH_LOOP_S = DEPTH_SAMPLE.length * 0.9;
 
 /**
  * Depth, live: the camera flies one word on every 0.9 s. Depth places its words by the
@@ -622,11 +622,10 @@ const DEPTH_WORDS = DEPTH_SAMPLE[0].text.split(" ").length;
  */
 function DepthPreview() {
   const frame = useRef<HTMLSpanElement>(null);
-  const [sung, setSung] = useState(1);
-  useEffect(() => {
-    const id = setInterval(() => setSung((s) => (s % DEPTH_WORDS) + 1), 900);
-    return () => clearInterval(id);
-  }, []);
+  const [getTime] = useState(() => {
+    const start = performance.now();
+    return () => ((performance.now() - start) / 1000) % DEPTH_LOOP_S;
+  });
   useLayoutEffect(() => {
     const el = frame.current;
     const tile = el?.parentElement;
@@ -639,7 +638,7 @@ function DepthPreview() {
   }, []);
   return (
     <span ref={frame} className="tp-depth-frame">
-      <Depth lines={DEPTH_SAMPLE} index={0} sung={sung} />
+      <LyricDepth lines={DEPTH_SAMPLE} getTime={getTime} />
     </span>
   );
 }

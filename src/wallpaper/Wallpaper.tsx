@@ -15,6 +15,7 @@ import { Backdrop } from "../components/Backdrop";
 import { LyricsStage } from "../lyrics/LyricsStage";
 import { GlobeStage } from "../lyrics/globe/GlobeStage";
 import { BookStage } from "../lyrics/book/BookStage";
+import { DepthStage } from "../lyrics/depth/DepthStage";
 import { DEBUG_CLEAN, LYRICS_DEBUG, LyricsDebug, type MotionOptions } from "../lyrics/transitions";
 import { setDesktopDebug } from "../lib/desktopDebug";
 import { contentHeight } from "../lib/shelfLayout";
@@ -206,13 +207,17 @@ function Scene({
       {withWords && ly.visible && !LYRICS_DEBUG && lyricStyle === "globe" && (
         <GlobeStage lines={lyrics.kind === "synced" ? lyrics.raw : null} track={track} timeMs={timeMs} playing={playing} size={ly.size} />
       )}
+      {/* Depth style: the word tunnel, in the same layer as the globe. */}
+      {withWords && ly.visible && !LYRICS_DEBUG && lyricStyle === "depth" && (
+        <DepthStage lines={lyrics.kind === "synced" ? lyrics.raw : null} track={track} timeMs={timeMs} />
+      )}
       {withWords && settings.clock.visible && !clean && extras.mounted && <Clock settings={settings.clock} />}
       {withWords && ly.visible && LYRICS_DEBUG && (
         <LyricsDebug songLines={lyrics.kind === "synced" ? lyrics.lines : NO_LINES} songTimeMs={timeMs} style={ly.style} options={motion} />
       )}
       {withWords && ly.visible && !LYRICS_DEBUG && (
         <>
-          {lyrics.kind === "synced" && lyricStyle !== "globe" && lyricStyle !== "book" && (
+          {lyrics.kind === "synced" && lyricStyle !== "globe" && lyricStyle !== "book" && lyricStyle !== "depth" && (
             <LyricsStage lines={lyrics.lines} style={lyricStyle} timeMs={timeMs} playing={playing} syncSeq={syncSeq} motion={motion} />
           )}
           {lyrics.kind === "instrumental" && <p className="lyrics-note">♪</p>}
@@ -287,7 +292,10 @@ export function Wallpaper() {
       onLyrics: (l) => c.onLyrics(l),
       onBeat: (b) => {
         beat.level = b.level;
-        if (b.kick) beat.flash = 1;
+        if (b.kick) {
+          beat.flash = 1;
+          beat.kicks += 1;
+        }
       },
       onAudioError: (msg) => setAudioError(msg || null),
     };
@@ -420,7 +428,10 @@ export function Mirror({ displayKey }: { displayKey: string }) {
         onLyrics: () => {},
         onBeat: (b) => {
           beat.level = b.level;
-          if (b.kick) beat.flash = 1;
+          if (b.kick) {
+            beat.flash = 1;
+            beat.kicks += 1;
+          }
         },
         onAudioError: () => {},
       }).then(keep);

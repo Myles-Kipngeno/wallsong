@@ -7,8 +7,6 @@ import { beat } from "../lib/beat";
 import { subscribeFrame } from "../lib/frame";
 import { emojiFor } from "./emoji";
 import { MotionStage, isMotionStyle, type MotionMode, type MotionOptions } from "./transitions";
-import { Depth } from "./depth";
-import type { LineLike } from "./depth/words";
 import "./lyrics.css";
 
 /**
@@ -491,23 +489,9 @@ function Roll({ lines, timeMs, playing = true, syncSeq = 0 }: StyleProps) {
   );
 }
 
-/**
- * Depth (src/lyrics/depth) reads line starts from time/start/startMs and word starts from
- * time/start; our lines carry timeMs and words with startMs. Passing our own words keeps its
- * word count the same as the "sung" count it gets.
- */
-function toDepthLines(lines: TimedLine[]): LineLike[] {
-  return lines.map((l) => ({ text: l.text, startMs: l.timeMs, words: l.words.map((w) => ({ text: w.text, start: w.startMs })) }));
-}
-
-function DepthStyle({ lines, index, sung }: StyleProps) {
-  const adapted = useMemo(() => toDepthLines(lines), [lines]);
-  return <Depth lines={adapted} index={index} sung={sung} />;
-}
-
-// The globe (src/lyrics/globe) and the book (src/lyrics/book) are drawn by the wallpaper itself:
-// they need the song, not these lines.
-type ClassicStyle = Exclude<LyricStyle, MotionMode | "globe" | "book">;
+// The globe (src/lyrics/globe), the book (src/lyrics/book) and depth (src/lyrics/depth) are
+// drawn by the wallpaper itself: they need the song, not these lines.
+type ClassicStyle = Exclude<LyricStyle, MotionMode | "globe" | "book" | "depth">;
 
 const STYLES: Record<ClassicStyle, (p: StyleProps) => React.ReactElement> = {
   stack: Stack,
@@ -521,14 +505,13 @@ const STYLES: Record<ClassicStyle, (p: StyleProps) => React.ReactElement> = {
   chat: Chat,
   icons: Icons,
   roll: Roll,
-  depth: DepthStyle,
 };
 
 const DEFAULT_MOTION: MotionOptions = { size: 1, orbitLook: "flat", albumColours: false, accent: "#ff3d14", secondary: "#e6c02c" };
 
 interface StageProps {
   lines: TimedLine[];
-  style: Exclude<LyricStyle, "globe" | "book">;
+  style: Exclude<LyricStyle, "globe" | "book" | "depth">;
   /** Song time for the lyrics (offset and reading lead already applied). */
   timeMs: () => number;
   playing?: boolean;
@@ -617,8 +600,7 @@ function ClassicStage({ lines, style, timeMs, playing = true, syncSeq = 0, class
   if (pos.index < 0 && style !== "roll") return null;
   const Style = STYLES[style] ?? Stack;
   return (
-    // Depth draws on the whole screen (the passed word flies off the bottom edge).
-    <div ref={stageRef} className={`lyrics-stage${style === "depth" ? " lyrics-stage-full" : ""} ${className}`} aria-live="polite">
+    <div ref={stageRef} className={`lyrics-stage ${className}`} aria-live="polite">
       <Style lines={lines} index={pos.index} sung={pos.sung} timeMs={timeMs} playing={playing} syncSeq={syncSeq} />
     </div>
   );

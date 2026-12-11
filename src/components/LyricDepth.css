@@ -1,0 +1,47 @@
+/* The Depth lyric style: a tunnel of words that the camera moves through. */
+.lyric-depth {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+}
+
+/* Takes the small push on each beat (scale from the current word's spot). */
+.lyric-depth__stage {
+  position: absolute;
+  inset: 0;
+  transform-style: preserve-3d;
+  will-change: transform;
+  --punch: 0;
+}
+
+/* The camera: moved forward one step per word. */
+.lyric-depth__space {
+  position: absolute;
+  inset: 0;
+  transform-style: preserve-3d;
+  will-change: transform;
+}
+
+.lyric-depth__word {
+  position: absolute;
+  font-family: Inter, system-ui, sans-serif;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: -0.025em;
+  white-space: nowrap;
+  color: #fff;
+  opacity: 0;
+  will-change: transform, opacity, filter;
+  text-shadow:
+    0 0.03em 0.12em rgba(0, 0, 0, 0.45),
+    0 0 0.4em rgba(255, 255, 255, 0.12);
+}
+
+/* The word being sung glows a little brighter on each beat. */
+.lyric-depth__word[data-now="1"] {
+  text-shadow:
+    0 0.03em 0.12em rgba(0, 0, 0, 0.45),
+    0 0 calc(0.25em + 0.35em * var(--punch)) rgba(255, 255, 255, calc(0.18 + 0.3 * var(--punch)));
+}
