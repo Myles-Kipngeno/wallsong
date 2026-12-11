@@ -7,7 +7,7 @@ import { call } from "../lib/bus";
 import { inTauri } from "../lib/native";
 import { CLOCK_FONTS, LYRIC_FONTS } from "../lib/fonts";
 import { GLOW_STYLE_HINTS } from "../components/GlowCanvas";
-import { CARD_LAYOUTS, LYRIC_STYLES, isSceneStyle, saveSettings, type DisplayRole, type LyricStyle, type Settings } from "../lib/settings";
+import { BACKGROUNDS, CARD_LAYOUTS, LYRIC_STYLES, isSceneStyle, saveSettings, type DisplayRole, type LyricStyle, type Settings } from "../lib/settings";
 import { checkForUpdates, installUpdate, type UpdateStatus } from "../lib/updater";
 import { quitWallsong } from "../lib/lifecycle";
 import type { Place, WsState } from "../lib/types";
@@ -230,7 +230,7 @@ export function SettingsPanel({
   const pickStyle = (style: LyricStyle) => {
     // The big-word styles look best with the compact clock: switch it the first time only, so it can be switched back.
     const bigWords = style === "roll" || style === "globe" || isMotionStyle(style);
-    // The tray's "Lyric style" item comes back from Globe and Book to the line style picked before them.
+    // The tray's "Lyric style" item comes back from Globe, Book and Depth to the line style picked before them.
     const lyrics = isSceneStyle(style) && !isSceneStyle(ly.style) ? { style, previousStyle: ly.style } : { style };
     if (bigWords && !ly.rollClockApplied) void saveSettings({ lyrics: { ...lyrics, rollClockApplied: true }, clock: { layout: "compact" } });
     else void saveSettings({ lyrics });
@@ -260,6 +260,13 @@ export function SettingsPanel({
                 </button>
               ))}
             </div>
+            <Segmented
+              label="Background"
+              value={settings.background}
+              options={BACKGROUNDS.map((b) => ({ id: b.id, label: b.label }))}
+              onChange={(background) => void saveSettings({ background })}
+            />
+            <p className="set-hint">Behind the lyrics when there's no music video. {BACKGROUNDS.find((b) => b.id === settings.background)?.hint}.</p>
             <h3>Font</h3>
             <div className="font-list">
               {LYRIC_FONTS.map((f) => (

@@ -34,7 +34,7 @@ const kickCount = () => beat.kicks;
 const noop = () => {};
 
 /** True while a window covers the wallpaper (the shared frame loop is paused exactly then). */
-function useCovered(): boolean {
+export function useCovered(): boolean {
   const [covered, setCovered] = useState(() => frameScheduler.isPaused());
   useEffect(() => {
     let off: (() => void) | undefined;

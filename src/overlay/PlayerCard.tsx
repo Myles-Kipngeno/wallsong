@@ -3,6 +3,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { call, on, send } from "../lib/bus";
 import { inTauri } from "../lib/native";
 import { mixedLuminance, usePalette } from "../lib/palette";
+import { useSongArt } from "../lib/songArt";
 import { CARD_LAYOUTS, saveSettings, useSettings, type CardLayout, type Settings } from "../lib/settings";
 import type { LyricLineNow, WsState } from "../lib/types";
 import { Icon, type IconName } from "./icons";
@@ -622,7 +623,8 @@ export function MiniPlayer() {
   const settings = useSettings();
   const sessions = useSessions();
   const lyric = useLyricLine();
-  const [c1, c2, c3] = usePalette(ws?.track?.artwork);
+  // Album colours only from real song art, as on the wallpaper (lib/songArt.ts).
+  const [c1, c2, c3] = usePalette(useSongArt(ws?.track?.artwork, ws?.track?.artists[0] ?? "", ws?.track?.album ?? ""));
   // Card sizes are shares of the screen, not of this small window.
   const svh = window.screen.height / 100;
   const margin = MINI_MARGIN * svh;

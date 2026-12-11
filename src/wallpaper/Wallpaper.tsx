@@ -6,16 +6,18 @@ import { setFramePaused, subscribeFrame } from "../lib/frame";
 import { currentLineIndex, parseLrc, stripWordStamps } from "../lib/lrc";
 import { usePalette } from "../lib/palette";
 import { LYRIC_FONTS, fontById } from "../lib/fonts";
-import { LYRIC_STYLES, lyricStyleToggle, saveSettings, useSettings, type DisplayRole, type LyricStyle, type Settings } from "../lib/settings";
+import { BACKGROUNDS, LYRIC_STYLES, lyricStyleToggle, saveSettings, useSettings, type Background, type DisplayRole, type LyricStyle, type Settings } from "../lib/settings";
+import { useSongArt } from "../lib/songArt";
 import { timeWords, type TimedLine } from "../lib/syllableTiming";
 import type { LyricLine, LyricLineNow, Lyrics, NowTrack, Position, TrackInfo, WsCmd, WsState } from "../lib/types";
 import { Clock } from "../components/Clock";
 import { GlowCanvas } from "../components/GlowCanvas";
 import { Backdrop } from "../components/Backdrop";
+import { Shine } from "../components/Shine";
 import { LyricsStage } from "../lyrics/LyricsStage";
 import { GlobeStage } from "../lyrics/globe/GlobeStage";
 import { BookStage } from "../lyrics/book/BookStage";
-import { DepthStage } from "../lyrics/depth/DepthStage";
+import { DepthStage, useCovered } from "../lyrics/depth/DepthStage";
 import { DEBUG_CLEAN, LYRICS_DEBUG, LyricsDebug, type MotionOptions } from "../lyrics/transitions";
 import { setDesktopDebug } from "../lib/desktopDebug";
 import { contentHeight } from "../lib/shelfLayout";
@@ -54,6 +56,18 @@ const URL_STYLE: LyricStyle | null = (() => {
   if (asked === "rise") return "stack";
   return LYRIC_STYLES.find((s) => s.id === asked)?.id ?? null;
 })();
+
+/** Browser demo: ?bg=blur or ?bg=shine. */
+const URL_BACKGROUND: Background | null = (() => {
+  if (inTauri || typeof location === "undefined") return null;
+  const asked = new URLSearchParams(location.search).get("bg");
+  return BACKGROUNDS.find((b) => b.id === asked)?.id ?? null;
+})();
+
+/** The bass level the globe's rim, Depth and the edge glow use (0..1), for Shine's kick lift. */
+const bassLevel = () => beat.level;
+/** How many kicks the native detector has heard (Depth lands its words on them). */
+const kickCount = () => beat.kicks;
 
 /** Bass level and kick flash for JS beat object and the glow. */
 function useBeatLoop() {
@@ -146,8 +160,13 @@ function Scene({
   /** Clean view: only the lyrics (or the video and its backdrop); the clock, glow and glass fade away. */
   cleanView: boolean;
 }) {
-  const palette = usePalette(track?.artwork);
+  // Only real song art reaches the backgrounds and the album colours: a browser's own logo or a
+  // site's icon counts as no artwork (lib/artCheck.ts). The small cover on the player stays as sent.
+  const realArt = useSongArt(track?.artwork, track?.artists[0] ?? "", track?.album ?? "");
+  const palette = usePalette(realArt);
   const [c1, c2, c3] = palette;
+  const background = URL_BACKGROUND ?? settings.background;
+  const covered = useCovered();
   const ly = settings.lyrics;
   const lyricStyle = URL_STYLE ?? ly.style;
   const font = fontById(LYRIC_FONTS, ly.font);
@@ -194,9 +213,16 @@ function Scene({
 
   return (
     <main className={`stage${paper ? " paper" : ""}${extras.faded ? " clean-view" : ""}`} style={clean ? { ...style, background: "#000" } : style}>
-      {/* The base layer, always drawn under the video: the blurred album art, or black. Not
-          under Book's paper page, which covers it. */}
-      {!clean && !paper && <Backdrop artwork={track?.artwork ?? null} />}
+      {/* The base layer, always drawn under the video: the blurred album art, or black (Blur), or
+          light streaks over the cover or a dark glow (Shine). Not under Book's paper page, which
+          covers it. Shine adds no streaks while they can't be seen (covered, or under a video). */}
+      {!clean &&
+        !paper &&
+        (background === "shine" ? (
+          <Shine art={realArt} colors={palette} getPulse={bassLevel} getBeatCount={kickCount} playing={playing} active={!covered && !withVideo} />
+        ) : (
+          <Backdrop artwork={realArt ?? null} />
+        ))}
       <div className={`video-layer${withVideo && !clean ? " on" : ""}`} aria-hidden="true">
         <div ref={videoHost} className="video-host" />
         <div className="video-shade" />
@@ -227,7 +253,7 @@ function Scene({
       )}
       {settings.glow.visible && !clean && !paper && extras.mounted && <GlowCanvas settings={settings.glow} palette={palette} playing={playing} />}
       {audioError && extras.mounted && <p className="status">Glow can't hear the music: {audioError}</p>}
-      {glass && !clean && extras.mounted && <GlassPatches artwork={track?.artwork ?? null} />}
+      {glass && !clean && extras.mounted && <GlassPatches artwork={realArt ?? null} />}
     </main>
   );
 }

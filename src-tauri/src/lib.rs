@@ -64,7 +64,7 @@ use std::time::Duration;
 
 use serde::Serialize;
 use serde_json::{json, Value};
-use tauri::menu::{CheckMenuItem, Menu, MenuItem};
+use tauri::menu::{CheckMenuItem, Menu, MenuItem, Submenu};
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Emitter, Manager, Monitor, PhysicalPosition, PhysicalSize, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent, Wry};
 
@@ -163,6 +163,28 @@ fn icons_menu_label(value: &str) -> &'static str {
 
 /// The tray's "Lyric style: ..." item, relabelled when the style changes.
 struct LyricStyleMenuItem(MenuItem<Wry>);
+
+/// The tray's "Background" submenu: Blur and Shine, the one in use ticked.
+struct BackgroundMenuItems {
+    blur: CheckMenuItem<Wry>,
+    shine: CheckMenuItem<Wry>,
+}
+
+/// Behind the lyrics when there's no music video: "blur" or "shine" (the default, as in src/lib/settings.ts).
+fn background_value(settings: &Value) -> &'static str {
+    match settings["background"].as_str() {
+        Some("blur") => "blur",
+        _ => "shine",
+    }
+}
+
+/// Ticks the background in use (and unticks the other, which a click toggles by itself).
+fn tick_background(app: &AppHandle, background: &str) {
+    if let Some(items) = app.try_state::<BackgroundMenuItems>() {
+        let _ = items.blur.set_checked(background == "blur");
+        let _ = items.shine.set_checked(background == "shine");
+    }
+}
 
 /// The tray's "Connect Spotify..." / "Disconnect Spotify" item (relabelled by spotify.rs).
 pub(crate) struct SpotifyMenuItem(pub(crate) MenuItem<Wry>);
@@ -629,6 +651,11 @@ fn apply_settings(app: &AppHandle, old: Option<&Value>, value: &Value) {
         if let Some(item) = app.try_state::<LyricStyleMenuItem>() {
             let _ = item.0.set_text(lyric_style_menu_label(lyric_style_value(value)));
         }
+    }
+
+    let background_changed = old.map_or(true, |o| background_value(o) != background_value(value));
+    if background_changed {
+        tick_background(app, background_value(value));
     }
 }
 
@@ -1153,6 +1180,10 @@ fn build_tray(app: &tauri::App, initial: &Value) -> tauri::Result<()> {
     let restore_icons = MenuItem::with_id(app, "restoreIcons", "Restore my icon layout", true, None::<&str>)?;
     let devtools = MenuItem::with_id(app, "devtools", "Open devtools", true, None::<&str>)?;
     let lyric_style = MenuItem::with_id(app, "lyricStyle", lyric_style_menu_label(lyric_style_value(initial)), true, None::<&str>)?;
+    let background_now = background_value(initial);
+    let background_blur = CheckMenuItem::with_id(app, "background:blur", "Blur", true, background_now == "blur", None::<&str>)?;
+    let background_shine = CheckMenuItem::with_id(app, "background:shine", "Shine", true, background_now == "shine", None::<&str>)?;
+    let background = Submenu::with_items(app, "Background", true, &[&background_blur, &background_shine])?;
     #[cfg(windows)]
     let spotify_label = spotify::menu_label();
     #[cfg(not(windows))]
@@ -1163,11 +1194,12 @@ fn build_tray(app: &tauri::App, initial: &Value) -> tauri::Result<()> {
     let quit_item = MenuItem::with_id(app, "quit", "Quit Wallsong (Ctrl+Alt+Q)", true, None::<&str>)?;
     let menu = Menu::with_items(
         app,
-        &[&search, &settings, &updates, &toggle, &clean_view, &icons, &restore_icons, &devtools, &lyric_style, &spotify_item, &quit_item],
+        &[&search, &settings, &updates, &toggle, &clean_view, &icons, &restore_icons, &devtools, &lyric_style, &background, &spotify_item, &quit_item],
     )?;
     app.manage(CleanViewMenuItem(clean_view));
     app.manage(IconsMenuItem(icons));
     app.manage(LyricStyleMenuItem(lyric_style));
+    app.manage(BackgroundMenuItems { blur: background_blur, shine: background_shine });
     app.manage(SpotifyMenuItem(spotify_item));
     let mut tray = TrayIconBuilder::with_id("wallsong")
         .tooltip("Wallsong")
@@ -1223,10 +1255,22 @@ fn build_tray(app: &tauri::App, initial: &Value) -> tauri::Result<()> {
                 }
             }
             "lyricStyle" => {
-                // Globe -> Book -> the line style used before them -> Globe. The main screen's
+                // Globe -> Book -> Depth -> the line style used before them -> Globe. The main screen's
                 // wallpaper works out which and saves it (lyricStyleToggle in src/lib/settings.ts);
                 // the label follows the saved setting.
                 let _ = app.emit_to("wallpaper", "lyric-style-toggle", ());
+            }
+            id @ ("background:blur" | "background:shine") => {
+                // Same path as a change made in Settings: save, tell every window, apply. The
+                // ticks are set straight away, since clicking the ticked one would untick it.
+                let next = if id == "background:blur" { "blur" } else { "shine" };
+                tick_background(app, next);
+                let app = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Err(e) = change_settings(&app, &json!({ "background": next })) {
+                        log::warn!("couldn't change the background setting: {e}");
+                    }
+                });
             }
             "spotify" => {
                 #[cfg(windows)]

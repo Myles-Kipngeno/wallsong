@@ -26,6 +26,14 @@ export const LYRIC_STYLES = [
 ] as const;
 
 export type LyricStyle = (typeof LYRIC_STYLES)[number]["id"];
+
+/** What's behind the lyrics when there's no music video. */
+export const BACKGROUNDS = [
+  { id: "blur", label: "Blur", hint: "The song's cover, blurred" },
+  { id: "shine", label: "Shine", hint: "Light streaks flying out over the song's cover" },
+] as const;
+
+export type Background = (typeof BACKGROUNDS)[number]["id"];
 export type DisplayRole = "all" | "video" | "lyrics" | "off";
 
 /** One tile in the Dock. Order in `dock.items` is the order on screen. */
@@ -86,7 +94,7 @@ export interface Settings {
     orbitLook: "flat" | "deep";
     /** Cascade, Tape, Orbit, Slam and Mixed: album accent for red and album secondary for gold. */
     albumColours: boolean;
-    /** The line style used before Globe or Book, for the tray's "Lyric style" item to come back to. */
+    /** The line style used before Globe, Book or Depth, for the tray's "Lyric style" item to come back to. */
     previousStyle: LyricStyle;
   };
   clock: {
@@ -112,6 +120,8 @@ export interface Settings {
     secondary: string;
   };
   video: { enabled: boolean; dim: number };
+  /** Behind the lyrics when there's no music video: "blur" (the blurred cover) or "shine". */
+  background: Background;
   displays: Record<string, DisplayRole>;
   controlsDisplay: string | null;
   keepAwake: boolean;
@@ -198,6 +208,7 @@ export const DEFAULT_SETTINGS: Settings = {
     secondary: "#ff9a3d",
   },
   video: { enabled: true, dim: 0.3 },
+  background: "shine",
   displays: {},
   controlsDisplay: null,
   keepAwake: true,
@@ -217,16 +228,17 @@ export const DEFAULT_SETTINGS: Settings = {
   liked: [],
 };
 
-/** Globe and Book draw the whole screen; every other style is a line style. */
-export const isSceneStyle = (style: LyricStyle): boolean => style === "globe" || style === "book";
+/** Globe, Book and Depth draw the whole screen; every other style is a line style. */
+export const isSceneStyle = (style: LyricStyle): boolean => style === "globe" || style === "book" || style === "depth";
 
 /**
- * The tray's "Lyric style" item cycles Globe -> Book -> the line style used before them (the
- * classic line view, Stack, if there wasn't one) -> Globe.
+ * The tray's "Lyric style" item cycles Globe -> Book -> Depth -> the line style used before
+ * them (the classic line view, Stack, if there wasn't one) -> Globe.
  */
 export function lyricStyleToggle(lyrics: Settings["lyrics"]): SettingsPatch {
   if (lyrics.style === "globe") return { lyrics: { style: "book" } };
-  if (lyrics.style === "book") return { lyrics: { style: isSceneStyle(lyrics.previousStyle) ? "stack" : lyrics.previousStyle } };
+  if (lyrics.style === "book") return { lyrics: { style: "depth" } };
+  if (lyrics.style === "depth") return { lyrics: { style: isSceneStyle(lyrics.previousStyle) ? "stack" : lyrics.previousStyle } };
   return { lyrics: { style: "globe", previousStyle: lyrics.style } };
 }
 
