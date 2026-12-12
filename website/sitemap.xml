@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url><loc>__SITE_URL__/</loc><lastmod>__TODAY__</lastmod></url>
+  <url><loc>__SITE_URL__/download</loc><lastmod>__TODAY__</lastmod></url>
+  <url><loc>__SITE_URL__/privacy</loc><lastmod>__TODAY__</lastmod></url>
+</urlset>

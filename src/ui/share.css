@@ -1,0 +1,608 @@
+/* The share sheet, iPhone style, over the wallpaper. It sits on the control layer
+   (src/overlay/Overlay.tsx) but outside its .overlay box, so clean view doesn't fade it and
+   the control layer's own button styles don't reach it. That window can't blur what's
+   under it, so the sheet and the note are nearly solid. */
+
+.share-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  pointer-events: none;
+  font-family: Inter, "Segoe UI", system-ui, sans-serif;
+  font-size: 14px;
+  color: var(--ink);
+  user-select: none;
+  /* Ink, fill and easing, in the same spirit as the player bar's (videoUi.css). */
+  --ink: #fff;
+  --ink-2: rgba(255, 255, 255, 0.62);
+  --ink-3: rgba(255, 255, 255, 0.38);
+  --fill: rgba(255, 255, 255, 0.12);
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  /* A soft spring with a touch of overshoot, for things that pop in. */
+  --spring: cubic-bezier(0.32, 1.28, 0.58, 1);
+  --pink: 255, 45, 135;
+  --purple: 123, 44, 255;
+}
+
+.share-backdrop {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(120% 90% at 50% 45%, rgba(0, 0, 0, 0.42), rgba(0, 0, 0, 0.66));
+  opacity: 0;
+  transition: opacity 260ms ease;
+  pointer-events: auto;
+}
+.share-layer.is-open .share-backdrop {
+  opacity: 1;
+}
+
+/* ---------- The sheet ---------- */
+
+/* Nearly solid, like the control layer's other panels: the window can't blur the lyrics under
+   it, and the player bar behind would show through. A faint pink and purple light in the corners. */
+.share-sheet {
+  position: absolute;
+  left: 50%;
+  top: 48%;
+  box-sizing: border-box;
+  width: min(820px, calc(100vw - 48px));
+  border-radius: 32px;
+  padding: 18px 20px 20px;
+  pointer-events: auto;
+  background:
+    radial-gradient(80% 60% at 0% 0%, rgba(var(--pink), 0.1), transparent 60%),
+    radial-gradient(70% 60% at 100% 100%, rgba(var(--purple), 0.12), transparent 60%),
+    rgba(26, 24, 32, 0.9);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.2),
+    inset 0 0 0 0.5px rgba(255, 255, 255, 0.1),
+    0 30px 80px rgba(0, 0, 0, 0.55),
+    0 8px 24px rgba(0, 0, 0, 0.3);
+  opacity: 0;
+  transform: translate(-50%, calc(-50% + 18px)) scale(0.965);
+  transition:
+    opacity 220ms ease,
+    transform 460ms var(--spring);
+}
+.share-layer.is-open .share-sheet {
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(1);
+}
+
+.share-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0 0 16px 2px;
+}
+.share-mark {
+  flex: none;
+  border-radius: 10px;
+  box-shadow: 0 6px 16px rgba(var(--pink), 0.3);
+}
+.share-heading {
+  flex: 1;
+  min-width: 0;
+}
+.share-title {
+  font-size: 19px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+}
+.share-sub {
+  margin-top: 1px;
+  font-size: 13px;
+  color: var(--ink-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.share-close {
+  flex: none;
+  appearance: none;
+  border: 0;
+  margin: 0;
+  padding: 0;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--fill);
+  color: var(--ink);
+  cursor: default;
+  transition:
+    background 160ms ease,
+    transform 160ms var(--ease);
+}
+.share-close:hover {
+  background: rgba(255, 255, 255, 0.2);
+}
+.share-close:active {
+  transform: scale(0.92);
+}
+
+.share-body {
+  display: grid;
+  grid-template-columns: 288px minmax(0, 1fr);
+  gap: 22px;
+  align-items: stretch;
+}
+
+/* ---------- The picture ---------- */
+
+.share-left {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.share-preview {
+  position: relative;
+  aspect-ratio: 4 / 5;
+  border-radius: 20px;
+  overflow: hidden;
+  background: #0a050f;
+  box-shadow:
+    0 18px 40px rgba(0, 0, 0, 0.5),
+    0 0 0 0.5px rgba(255, 255, 255, 0.14);
+}
+.share-preview img {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  animation: share-swap 340ms var(--ease) both;
+}
+@keyframes share-swap {
+  from {
+    opacity: 0;
+    transform: scale(1.03);
+  }
+}
+.share-preview-wait {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background:
+    radial-gradient(70% 50% at 20% 15%, rgba(var(--pink), 0.22), transparent 70%),
+    radial-gradient(70% 60% at 90% 95%, rgba(var(--purple), 0.26), transparent 70%),
+    #0a050f;
+}
+.share-spinner {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: 2.5px solid rgba(255, 255, 255, 0.18);
+  border-top-color: rgba(255, 255, 255, 0.85);
+  animation: share-spin 800ms linear infinite;
+}
+@keyframes share-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.share-caption {
+  font-size: 12px;
+  color: var(--ink-3);
+  text-align: center;
+}
+
+/* ---------- Right side ---------- */
+
+/* Spread to the picture's height, so the bottom buttons sit level with it. */
+.share-side {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+}
+
+/* This song / Wallsong, iPhone segmented control. */
+.share-seg {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  padding: 3px;
+  border-radius: 12px;
+  background: rgba(118, 118, 128, 0.24);
+}
+.share-seg-thumb {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  left: 3px;
+  width: calc(50% - 3px);
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.2);
+  box-shadow:
+    inset 0 0.5px 0 rgba(255, 255, 255, 0.35),
+    0 3px 8px rgba(0, 0, 0, 0.25);
+  transition: transform 340ms var(--spring);
+}
+.share-seg[data-value="app"] .share-seg-thumb {
+  transform: translateX(100%);
+}
+.share-seg button {
+  position: relative;
+  appearance: none;
+  border: 0;
+  margin: 0;
+  height: 32px;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  cursor: default;
+  transition: color 200ms ease;
+}
+.share-seg button[aria-selected="true"] {
+  color: var(--ink);
+}
+.share-seg button:not([aria-selected="true"]):hover {
+  color: var(--ink);
+}
+
+/* The message, as a chat bubble. */
+.share-bubble {
+  position: relative;
+  padding: 11px 46px 12px 14px;
+  border-radius: 18px 18px 18px 6px;
+  background: linear-gradient(135deg, rgba(var(--pink), 0.2), rgba(var(--purple), 0.22));
+  box-shadow:
+    inset 0 0 0 0.5px rgba(255, 255, 255, 0.16),
+    0 6px 18px rgba(0, 0, 0, 0.18);
+}
+.share-bubble-text {
+  font-size: 13px;
+  line-height: 1.42;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  line-clamp: 4;
+  overflow: hidden;
+}
+.share-bubble-link {
+  color: #ffb3d6;
+  text-decoration: underline;
+  text-decoration-color: rgba(255, 179, 214, 0.4);
+  text-underline-offset: 2px;
+}
+.share-bubble-copy {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 30px;
+  height: 30px;
+  appearance: none;
+  border: 0;
+  margin: 0;
+  padding: 0;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: rgba(255, 255, 255, 0.12);
+  color: var(--ink);
+  cursor: default;
+  transition:
+    background 160ms ease,
+    transform 160ms var(--ease);
+}
+.share-bubble-copy:hover {
+  background: rgba(255, 255, 255, 0.22);
+}
+.share-bubble-copy:active {
+  transform: scale(0.9);
+}
+.share-bubble-copy.is-done {
+  background: #34c759;
+  color: #fff;
+}
+
+/* App row. */
+.share-apps {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 4px;
+  padding: 2px 0 0;
+}
+.share-app {
+  appearance: none;
+  border: 0;
+  margin: 0;
+  padding: 7px 0 6px;
+  border-radius: 16px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 7px;
+  cursor: default;
+  transition:
+    background 160ms ease,
+    transform 160ms var(--ease);
+}
+.share-layer.is-open .share-app {
+  animation: share-pop 460ms var(--spring) both;
+  animation-delay: calc(90ms + var(--i, 0) * 38ms);
+}
+@keyframes share-pop {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.86);
+  }
+}
+.share-app:hover {
+  background: rgba(255, 255, 255, 0.07);
+}
+.share-app:active {
+  transform: scale(0.92);
+}
+.share-app:disabled {
+  opacity: 0.55;
+}
+.share-app-icon {
+  width: 56px;
+  height: 56px;
+  border-radius: 16px;
+  display: grid;
+  place-items: center;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.24),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.12),
+    0 6px 14px rgba(0, 0, 0, 0.3);
+  transition:
+    transform 220ms var(--spring),
+    box-shadow 220ms ease;
+}
+.share-app:hover .share-app-icon {
+  transform: translateY(-2px);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.12),
+    0 10px 22px rgba(0, 0, 0, 0.36);
+}
+.share-app-icon.is-whatsapp {
+  background: linear-gradient(180deg, #3ae581, #1db954);
+  color: #1db954;
+}
+.share-app-icon.is-telegram {
+  background: linear-gradient(180deg, #45c0f7, #1d93d4);
+}
+.share-app-icon.is-x {
+  background: linear-gradient(180deg, #26262b, #09090b);
+  box-shadow:
+    inset 0 0 0 0.5px rgba(255, 255, 255, 0.28),
+    0 6px 14px rgba(0, 0, 0, 0.3);
+}
+.share-app-icon.is-facebook {
+  background: linear-gradient(180deg, #4893fa, #1665e0);
+}
+.share-app-icon.is-email {
+  background: linear-gradient(180deg, #3aa4ff, #0a6fe0);
+}
+.share-app-icon.is-more {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.22), rgba(255, 255, 255, 0.1));
+}
+.share-app-name {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+
+/* "Add the picture when sending" row. */
+.share-row {
+  appearance: none;
+  border: 0;
+  margin: 0;
+  width: 100%;
+  min-height: 50px;
+  padding: 8px 12px 8px 14px;
+  border-radius: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: default;
+  transition: background 160ms ease;
+}
+.share-row:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+.share-row-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.share-row-label {
+  font-size: 14px;
+  font-weight: 500;
+}
+.share-row-hint {
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+/* iPhone switch. */
+.share-switch {
+  flex: none;
+  position: relative;
+  width: 46px;
+  height: 28px;
+  border-radius: 999px;
+  background: rgba(120, 120, 128, 0.36);
+  transition: background 220ms ease;
+}
+.share-switch.is-on {
+  background: #34c759;
+}
+.share-knob {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.3);
+  transition: transform 300ms var(--spring);
+}
+.share-switch.is-on .share-knob {
+  transform: translateX(18px);
+}
+
+/* Copy picture / Save picture. */
+.share-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.share-tile {
+  appearance: none;
+  border: 0;
+  margin: 0;
+  height: 44px;
+  border-radius: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  background: rgba(255, 255, 255, 0.06);
+  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.1);
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  cursor: default;
+  transition:
+    background 160ms ease,
+    color 160ms ease,
+    transform 160ms var(--ease);
+}
+.share-tile svg {
+  color: var(--ink-2);
+  transition: color 160ms ease;
+}
+.share-tile:hover {
+  background: rgba(255, 255, 255, 0.11);
+}
+.share-tile:active {
+  transform: scale(0.97);
+}
+.share-tile:disabled {
+  color: var(--ink-3);
+  background: rgba(255, 255, 255, 0.04);
+}
+.share-tile:disabled svg {
+  color: var(--ink-3);
+}
+.share-tile.is-done {
+  background: rgba(52, 199, 89, 0.2);
+  color: #8ff0a8;
+}
+.share-tile.is-done svg {
+  color: #8ff0a8;
+}
+
+/* ---------- A short note, stays after the sheet closes ---------- */
+
+/* Top middle of the screen, like an iPhone notice, clear of the sheet and the bar. */
+.share-toast {
+  position: absolute;
+  left: 50%;
+  top: 6vh;
+  max-width: min(560px, calc(100vw - 48px));
+  transform: translateX(-50%);
+  padding: 10px 18px 10px 10px;
+  border-radius: 999px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+  font-weight: 500;
+  background: rgba(30, 28, 36, 0.9);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.16),
+    inset 0 0 0 0.5px rgba(255, 255, 255, 0.12),
+    0 12px 32px rgba(0, 0, 0, 0.4);
+  animation: share-toast 4200ms var(--ease) both;
+}
+.share-toast-icon {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: #34c759;
+  color: #fff;
+}
+.share-toast-icon.is-bad {
+  background: #ff9f0a;
+}
+@keyframes share-toast {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -14px) scale(0.95);
+  }
+  7%,
+  88% {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, 0) scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .share-sheet,
+  .share-layer.is-open .share-sheet {
+    transform: translate(-50%, -50%);
+  }
+  .share-layer.is-open .share-app,
+  .share-preview img {
+    animation: none;
+  }
+  .share-app,
+  .share-app-icon,
+  .share-knob,
+  .share-switch,
+  .share-seg-thumb {
+    transition: none;
+  }
+  .share-toast {
+    animation-name: share-toast-still;
+  }
+  @keyframes share-toast-still {
+    0%,
+    100% {
+      opacity: 0;
+    }
+    5%,
+    90% {
+      opacity: 1;
+    }
+  }
+}

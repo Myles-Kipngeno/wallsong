@@ -21,6 +21,29 @@ const MAX_BYTES: usize = 3 * 1024 * 1024;
 /// Covers this size (px) from iTunes.
 const ITUNES_SIZE: &str = "600x600bb";
 
+/// Song pages by the same key: one song.link page that opens the song on
+/// Spotify, YouTube Music, Apple Music and the rest.
+static LINKS: Mutex<Option<HashMap<String, Option<String>>>> = Mutex::new(None);
+
+fn http() -> Option<reqwest::Client> {
+    reqwest::Client::builder()
+        .timeout(Duration::from_secs(6))
+        .connect_timeout(Duration::from_secs(4))
+        .user_agent("Wallsong (desktop music wallpaper)")
+        .build()
+        .ok()
+}
+
+fn remember(store: &Mutex<Option<HashMap<String, Option<String>>>>, key: String, value: Option<String>) {
+    if let Ok(mut guard) = store.lock() {
+        let cache = guard.get_or_insert_with(HashMap::new);
+        if cache.len() >= CACHE_MAX {
+            cache.clear();
+        }
+        cache.insert(key, value);
+    }
+}
+
 /// Public entry point: a data URL of the cover, or `None`.
 pub async fn find_cover(title: &str, artist: &str, album: Option<&str>) -> Option<String> {
     let key = format!("{}|{}", norm(artist), norm_title(title));
@@ -31,12 +54,7 @@ pub async fn find_cover(title: &str, artist: &str, album: Option<&str>) -> Optio
         return hit;
     }
 
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(6))
-        .connect_timeout(Duration::from_secs(4))
-        .user_agent("Wallsong (desktop music wallpaper)")
-        .build()
-        .ok()?;
+    let client = http()?;
 
     // Ok(Some(url)) found, Ok(None) definitely nothing, Err(()) network trouble.
     let mut definite = true;
@@ -66,15 +84,38 @@ pub async fn find_cover(title: &str, artist: &str, album: Option<&str>) -> Optio
     };
 
     if data.is_some() || definite {
-        if let Ok(mut guard) = CACHE.lock() {
-            let cache = guard.get_or_insert_with(HashMap::new);
-            if cache.len() >= CACHE_MAX {
-                cache.clear();
-            }
-            cache.insert(key, data.clone());
-        }
+        remember(&CACHE, key, data.clone());
     }
     data
+}
+
+/// A song.link page for the song (opens it on Apple Music, Deezer, Boomplay,
+/// TIDAL and more), for sharing. The page address is made from the song's
+/// iTunes id (song.link/i/ID); song.link's own API is retired, its pages are
+/// not. `None` if the song can't be matched or the lookup failed; the share
+/// sheet then uses a YouTube search link.
+pub async fn find_song_link(title: &str, artist: &str, album: Option<&str>) -> Option<String> {
+    let key = format!("{}|{}", norm(artist), norm_title(title));
+    if norm_title(title).is_empty() {
+        return None;
+    }
+    if let Some(hit) = LINKS.lock().ok()?.as_ref().and_then(|c| c.get(&key).cloned()) {
+        return hit;
+    }
+    let client = http()?;
+    // Ok(None): no such song. Err: network trouble or busy, not remembered.
+    let found: Result<Option<String>, ()> = async {
+        let songs = itunes_songs(&client, title, artist).await?;
+        Ok(best_itunes(&songs, title, artist, album).map(|s| s.track_id).filter(|id| *id > 0).map(song_page))
+    }
+    .await;
+    match found {
+        Ok(link) => {
+            remember(&LINKS, key, link.clone());
+            link
+        }
+        Err(()) => None,
+    }
 }
 
 // ---------------------------------------------------------------- sources
@@ -96,9 +137,16 @@ struct ItunesSong {
     collection_name: String,
     #[serde(default)]
     artwork_url100: String,
+    #[serde(default)]
+    track_id: u64,
 }
 
 async fn itunes(client: &reqwest::Client, title: &str, artist: &str, album: Option<&str>) -> Result<Option<String>, ()> {
+    let songs = itunes_songs(client, title, artist).await?;
+    Ok(pick_itunes(&songs, title, artist, album))
+}
+
+async fn itunes_songs(client: &reqwest::Client, title: &str, artist: &str) -> Result<Vec<ItunesSong>, ()> {
     let term = format!("{} {}", first_artist(artist), clean_title(title));
     let reply = client
         .get("https://itunes.apple.com/search")
@@ -110,16 +158,30 @@ async fn itunes(client: &reqwest::Client, title: &str, artist: &str, album: Opti
         return Err(());
     }
     let body: ItunesReply = reply.json().await.map_err(|_| ())?;
-    Ok(pick_itunes(&body.results, title, artist, album))
+    Ok(body.results)
+}
+
+/// The search result that best matches the playing song, if any matches.
+fn best_itunes<'a>(songs: &'a [ItunesSong], title: &str, artist: &str, album: Option<&str>) -> Option<&'a ItunesSong> {
+    songs
+        .iter()
+        .filter_map(|s| score(title, artist, album, &s.track_name, &s.artist_name, &s.collection_name).map(|sc| (sc, s)))
+        .max_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal))
+        .map(|(_, s)| s)
 }
 
 fn pick_itunes(songs: &[ItunesSong], title: &str, artist: &str, album: Option<&str>) -> Option<String> {
-    let best = songs
+    let with_art: Vec<&ItunesSong> = songs.iter().filter(|s| !s.artwork_url100.is_empty()).collect();
+    let best = with_art
         .iter()
-        .filter(|s| !s.artwork_url100.is_empty())
-        .filter_map(|s| score(title, artist, album, &s.track_name, &s.artist_name, &s.collection_name).map(|sc| (sc, s)))
+        .filter_map(|s| score(title, artist, album, &s.track_name, &s.artist_name, &s.collection_name).map(|sc| (sc, *s)))
         .max_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal))?;
     Some(best.1.artwork_url100.replace("100x100bb", ITUNES_SIZE))
+}
+
+/// The song.link page for an iTunes song id.
+fn song_page(itunes_id: u64) -> String {
+    format!("https://song.link/i/{itunes_id}")
 }
 
 #[derive(Deserialize)]
@@ -358,7 +420,7 @@ mod tests {
     use super::*;
 
     fn it(track: &str, artist: &str, album: &str, art: &str) -> ItunesSong {
-        ItunesSong { track_name: track.into(), artist_name: artist.into(), collection_name: album.into(), artwork_url100: art.into() }
+        ItunesSong { track_name: track.into(), artist_name: artist.into(), collection_name: album.into(), artwork_url100: art.into(), track_id: 7 }
     }
 
     #[test]
@@ -409,6 +471,15 @@ mod tests {
         let json = r#"{"data":[{"title":"Essence","artist":{"name":"Wizkid"},"album":{"title":"Made In Lagos","cover_xl":"https://d/xl.jpg","cover_big":"https://d/big.jpg"}}]}"#;
         let reply: DeezerReply = serde_json::from_str(json).unwrap();
         assert_eq!(pick_deezer(&reply.data, "Essence (feat. Tems)", "Wizkid, Tems", None).as_deref(), Some("https://d/xl.jpg"));
+    }
+
+    #[test]
+    fn finds_the_track_id_for_the_song_page() {
+        let json = r#"{"resultCount":2,"results":[{"trackId":11,"trackName":"Essence (Karaoke)","artistName":"Karaoke Hits","artworkUrl100":"a"},{"trackId":1529616592,"trackName":"Essence (feat. Tems)","artistName":"Wizkid","collectionName":"Made In Lagos","artworkUrl100":"b"}]}"#;
+        let reply: ItunesReply = serde_json::from_str(json).unwrap();
+        assert_eq!(best_itunes(&reply.results, "Essence", "WizKid, Tems", None).map(|s| s.track_id), Some(1529616592));
+        assert!(best_itunes(&reply.results, "Essence", "Burna Boy", None).is_none());
+        assert_eq!(song_page(1529616592), "https://song.link/i/1529616592");
     }
 
     #[test]

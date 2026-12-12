@@ -21,6 +21,8 @@ export interface IconRowProps {
   onOpenSettings: () => void;
   /** Clean view: everything but the lyrics or the video fades away. */
   onCleanView: () => void;
+  /** Opens the share sheet (src/ui/ShareSheet.tsx). */
+  onShare: () => void;
   inputRef: React.RefObject<HTMLInputElement | null>;
   collapsed: boolean;
   onCollapse: () => void;
@@ -39,6 +41,7 @@ export const IconRow = memo(function IconRow({
   onOpenSearch,
   onOpenSettings,
   onCleanView,
+  onShare,
   inputRef,
   collapsed,
   onCollapse,
@@ -95,6 +98,9 @@ export const IconRow = memo(function IconRow({
       <div className="dock-right" data-hit>
         <button className={`ghost${searchOpen ? " on" : ""}`} title="Search (Ctrl+Alt+Space)" onClick={onOpenSearch}>
           <Icon name="search" size={16} />
+        </button>
+        <button className="ghost" title="Share Wallsong" aria-label="Share Wallsong" onClick={onShare}>
+          <Icon name="share" size={16} />
         </button>
         <button className="ghost" title="Settings" onClick={onOpenSettings}>
           <Icon name="settings" size={16} />

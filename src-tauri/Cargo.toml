@@ -25,6 +25,9 @@ urlencoding = "2"
 base64 = "0.22"
 log = "0.4"
 tauri-plugin-updater = "2.14.1"
+# Share sheet (share.rs): the message and the share picture on the clipboard.
+arboard = "3"
+image = { version = "0.25", default-features = false, features = ["png"] }
 
 [target.'cfg(windows)'.dependencies]
 cpal = "0.15"

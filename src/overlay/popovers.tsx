@@ -21,7 +21,7 @@ export function sourceLabel(settings: Settings, sessions: SessionInfo[]): string
 
 export { isLiked, toggleLike } from "./playerControls";
 
-/** "More": go to the artist or the album, copy the link, search for the song; then clean view and quit. */
+/** "More": share, go to the artist or the album, copy the link, search for the song; then clean view and quit. */
 export function MorePopover({
   track,
   item,
@@ -30,6 +30,7 @@ export function MorePopover({
   onSearch,
   onDone,
   onTiming,
+  onShare,
   app,
 }: {
   /** The song playing; without one, only the app's own items show. */
@@ -42,11 +43,18 @@ export function MorePopover({
   onDone: () => void;
   /** Opens the lyrics timing popover (the player bar has no button of its own for it). */
   onTiming?: () => void;
+  /** Opens the share sheet; "Share Wallsong" comes first. */
+  onShare?: () => void;
   /** Clean view and Quit Wallsong, at the bottom. */
   app?: { cleanView: boolean; onCleanView: () => void; onQuit: () => void };
 }) {
   return (
     <div className="popover pop-more" data-hit>
+      {onShare && (
+        <button className="pop-item" onClick={() => (onDone(), onShare())}>
+          Share Wallsong
+        </button>
+      )}
       {track?.artists[0] && (
         <button className="pop-item" onClick={() => (onGoToArtist(track.artists[0]), onDone())}>
           Go to {track.artists[0]}

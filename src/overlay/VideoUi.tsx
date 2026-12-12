@@ -194,6 +194,8 @@ export interface VideoBarProps {
   onOpenSettings: () => void;
   /** Clean view: everything but the lyrics or the video fades away. */
   onCleanView: () => void;
+  /** Opens the share sheet (src/ui/ShareSheet.tsx). */
+  onShare: () => void;
   inputRef: React.RefObject<HTMLInputElement | null>;
   /** Opens one of the shared popovers (more, sleep, timing) above a button. */
   onPopover: (name: "more" | "sleep" | "timing", at: Element) => void;
@@ -268,6 +270,9 @@ export const VideoBar = memo(function VideoBar(p: VideoBarProps) {
         <div className="vu-iconrow-right" data-hit={collapsed ? undefined : true}>
           <button className={`vu-ib${p.searchOpen ? " on" : ""}`} title="Search (Ctrl+Alt+Space)" onClick={p.onOpenSearch}>
             <Icon name="search" />
+          </button>
+          <button className="vu-ib" title="Share Wallsong" aria-label="Share Wallsong" onClick={p.onShare}>
+            <Icon name="share" />
           </button>
           <button className="vu-ib" title="Settings" onClick={p.onOpenSettings}>
             <Icon name="gearCircle" />

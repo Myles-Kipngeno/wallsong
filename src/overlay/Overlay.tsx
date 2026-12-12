@@ -9,6 +9,8 @@ import { saveSettings, useSettings, type DockItem } from "../lib/settings";
 import { useUpdateState } from "../lib/updater";
 import { CLEAN_FADE_MS, readCleanView, writeCleanView } from "../lib/cleanView";
 import { quitWallsong, useOnStage } from "../lib/lifecycle";
+import type { ShareSong } from "../lib/share";
+import { ShareSheet } from "../ui/ShareSheet";
 import type { AlbumPage, ArtistPage, MusicItem, SearchResults } from "../lib/types";
 import { AlbumView, ArtistView, SearchView } from "./Browse";
 import { Dock, saveDockItems, type DockPlace } from "./Dock";
@@ -192,7 +194,8 @@ export default function Overlay() {
   const workArea = useWorkArea();
   const lyric = useLyricLine();
   // Album colours only from real song art, as on the wallpaper (lib/songArt.ts).
-  const [c1, c2, c3] = usePalette(useTrackArt(ws?.track));
+  const trackArt = useTrackArt(ws?.track);
+  const [c1, c2, c3] = usePalette(trackArt);
   /** The tile (or bar art) the player card grows out of when it opens. */
   const [playerFrom, setPlayerFrom] = useState<HTMLElement | null>(null);
   const [stack, setStack] = useState<View[]>([]);
@@ -319,6 +322,17 @@ export default function Overlay() {
     [setCleanView],
   );
 
+  // The share sheet (src/ui/ShareSheet.tsx): the song playing, and the line being sung, when it opens.
+  const [share, setShare] = useState<{ open: boolean; song: ShareSong | null }>({ open: false, song: null });
+  const shareFrom = useRef({ track: ws?.track ?? null, line: lyric.text });
+  shareFrom.current = { track: ws?.track ?? null, line: lyric.text };
+  const openShare = useCallback(() => {
+    const { track, line } = shareFrom.current;
+    const text = line.replace(/\s+/g, " ").trim();
+    setShare({ open: true, song: track?.title ? { title: track.title, artist: track.artists.join(", "), album: track.album ?? "", line: text || undefined } : null });
+  }, []);
+  const closeShare = useCallback(() => setShare((s) => ({ ...s, open: false })), []);
+
   // Tray menu and Ctrl+Alt+Space.
   useEffect(() => {
     const offs: Array<() => void> = [];
@@ -326,12 +340,13 @@ export default function Overlay() {
     const keep = (u: () => void) => (disposed ? u() : offs.push(u));
     on("open-search", openSearch).then(keep);
     on("open-settings", () => openSettings()).then(keep);
+    on("wallsong-share", () => openShare()).then(keep);
     on<{ covered: boolean }>("visibility", (v) => setFramePaused(v.covered)).then(keep);
     return () => {
       disposed = true;
       offs.forEach((o) => o());
     };
-  }, [openSearch, openSettings]);
+  }, [openSearch, openSettings, openShare]);
 
   // Clean view: the tray item and Ctrl+Alt+H switch it; a double-click on the bare desktop brings
   // the controls back. The core gets the starting state (tray tick, double-click watch).
@@ -699,6 +714,7 @@ export default function Overlay() {
     onOpenSearch: () => (view?.kind === "search" ? close() : openSearch()),
     onOpenSettings: () => (view?.kind === "settings" ? close() : openSettings()),
     onCleanView: () => setCleanView(true),
+    onShare: openShare,
     inputRef: input,
     collapsed,
     onCollapse: () => void saveSettings({ controls: { listCollapsed: !collapsed } }),
@@ -852,6 +868,7 @@ export default function Overlay() {
             onOpenSearch={rowProps.onOpenSearch}
             onOpenSettings={rowProps.onOpenSettings}
             onCleanView={rowProps.onCleanView}
+            onShare={openShare}
             inputRef={input}
             onPopover={(name, at) => openPopoverAt(name, at)}
             onOpenPlayer={openPlayer}
@@ -896,12 +913,21 @@ export default function Overlay() {
                 }}
                 onDone={() => setOpen(null)}
                 onTiming={() => setOpen("timing")}
+                onShare={openShare}
               />
             )}
           </Floating>
         )}
       </div>
       {clean && onStage && <ShowControlsPill paper={paper} bottom={Math.max(0, window.innerHeight - (wy + wh))} onShow={() => setCleanView(false)} />}
+      {/* Outside the layer clean view fades, so the tray's "Share Wallsong..." works there too. The
+          cover only while that song is still the one playing. */}
+      <ShareSheet
+        open={share.open && onStage}
+        song={share.song}
+        art={share.song && ws?.track?.title === share.song.title ? trackArt : undefined}
+        onClose={closeShare}
+      />
     </>
   );
 }

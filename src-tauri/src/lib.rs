@@ -18,6 +18,7 @@
 //!   desktop icons back however this process ends (see main.rs).
 
 mod cover;
+mod share;
 mod diag;
 mod lyrics;
 mod meta;
@@ -1190,6 +1191,7 @@ fn quit(app: &AppHandle) {
 
 fn build_tray(app: &tauri::App, initial: &Value) -> tauri::Result<()> {
     let search = MenuItem::with_id(app, "search", "Search music (Ctrl+Alt+Space)", true, None::<&str>)?;
+    let share = MenuItem::with_id(app, "share", "Share Wallsong...", true, None::<&str>)?;
     let settings = MenuItem::with_id(app, "settings", "Settings", true, None::<&str>)?;
     let updates = MenuItem::with_id(app, "updates", "Check for updates", true, None::<&str>)?;
     let toggle = MenuItem::with_id(app, "controls", "Show or hide controls", true, None::<&str>)?;
@@ -1212,7 +1214,7 @@ fn build_tray(app: &tauri::App, initial: &Value) -> tauri::Result<()> {
     let quit_item = MenuItem::with_id(app, "quit", "Quit Wallsong (Ctrl+Alt+Q)", true, None::<&str>)?;
     let menu = Menu::with_items(
         app,
-        &[&search, &settings, &updates, &toggle, &clean_view, &icons, &restore_icons, &devtools, &lyric_style, &lyric_emojis, &background, &spotify_item, &quit_item],
+        &[&search, &share, &settings, &updates, &toggle, &clean_view, &icons, &restore_icons, &devtools, &lyric_style, &lyric_emojis, &background, &spotify_item, &quit_item],
     )?;
     app.manage(CleanViewMenuItem(clean_view));
     app.manage(IconsMenuItem(icons));
@@ -1225,6 +1227,8 @@ fn build_tray(app: &tauri::App, initial: &Value) -> tauri::Result<()> {
         .menu(&menu)
         .on_menu_event(|app, event| match event.id.as_ref() {
             "search" => show_overlay(app, "open-search"),
+            // The share sheet (src/ui/ShareSheet.tsx) lives on the control layer.
+            "share" => show_overlay(app, "wallsong-share"),
             "settings" => show_overlay(app, "open-settings"),
             // The check opens the update popup (src-tauri/src/updater.rs) to show how it goes.
             "updates" => updater::trigger_check(app.clone()),
@@ -1578,6 +1582,13 @@ async fn lookup_cover(title: String, artist: String, album: Option<String>) -> O
     };
     let _turn = gate.lock().await;
     cover::find_cover(&title, &artist, album.as_deref()).await
+}
+
+/// The song's song.link page (opens it on Apple Music, Deezer, Boomplay and more), for the
+/// share sheet (src/lib/share.ts). None if the song can't be matched.
+#[tauri::command]
+async fn song_link(title: String, artist: String, album: Option<String>) -> Option<String> {
+    cover::find_song_link(&title, &artist, album.as_deref()).await
 }
 
 static IMAGE_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
@@ -2041,6 +2052,12 @@ pub fn run() {
             fetch_lyrics,
             fetch_image,
             lookup_cover,
+            song_link,
+            share::share_has_app,
+            share::share_open,
+            share::share_copy_text,
+            share::share_copy_picture,
+            share::share_save_picture,
             settings_get,
             settings_set,
             displays,

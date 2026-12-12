@@ -52,10 +52,27 @@ const CROSSED = { eyeOff: "eye" } as const satisfies Record<string, keyof typeof
 const SLASH = "M4.2 2.8 21.2 19.8 19.8 21.2 2.8 4.2z";
 const SLASH_GAP = "M1.6-1.6 25.6 22.4 22.4 25.6-1.6 1.6z";
 
-export type IconName = keyof typeof PATHS | keyof typeof CROSSED;
+/** Glyphs drawn as lines (2 px, round ends) rather than filled shapes. */
+const STROKED = {
+  // Share: an arrow leaving a box.
+  share: ["M12 14.5V3.8M8.2 7.4 12 3.6l3.8 3.8", "M8.6 10.2H7.4a2.4 2.4 0 0 0-2.4 2.4v5.6a2.4 2.4 0 0 0 2.4 2.4h9.2a2.4 2.4 0 0 0 2.4-2.4v-5.6a2.4 2.4 0 0 0-2.4-2.4h-1.2"],
+} as const;
+
+export type IconName = keyof typeof PATHS | keyof typeof CROSSED | keyof typeof STROKED;
 
 export function Icon({ name, size = 18 }: { name: IconName; size?: number }) {
   const mask = "icon-gap" + useId().replace(/[^\w-]/g, "");
+  if (name in STROKED) {
+    return (
+      <svg className="icon" viewBox="0 0 24 24" width={size} height={size} aria-hidden="true">
+        <g fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+          {STROKED[name as keyof typeof STROKED].map((d) => (
+            <path key={d} d={d} />
+          ))}
+        </g>
+      </svg>
+    );
+  }
   if (name in CROSSED) {
     const glyph = PATHS[CROSSED[name as keyof typeof CROSSED]];
     return (
