@@ -190,8 +190,8 @@ function ColourRow({ label, value, onChange }: { label: string; value: string; o
 
 const pct = (v: number) => `${Math.round(v * 100)}%`;
 
-/** The style gallery: the newest (Book, Globe, Depth, Cascade, Tape, Orbit, Slam, Mixed, Roll) first. */
-const NEWEST = ["book", "globe", "depth", "cascade", "tape", "orbit", "slam", "mixed", "roll"];
+/** The style gallery: the newest (Poster, Stars, Book, Globe, Depth, Cascade, Tape, Orbit, Slam, Mixed, Roll) first. */
+const NEWEST = ["poster", "stars", "book", "globe", "depth", "cascade", "tape", "orbit", "slam", "mixed", "roll"];
 const GALLERY = [...NEWEST.map((id) => LYRIC_STYLES.find((s) => s.id === id)!), ...LYRIC_STYLES.filter((s) => !NEWEST.includes(s.id))];
 
 const isSection = (s: string | undefined): s is Section => SECTIONS.some((x) => x.id === s);
