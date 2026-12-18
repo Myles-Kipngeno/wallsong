@@ -16,7 +16,8 @@ import "./lyrics.css";
  * so far, and the song clock (for styles that time things between words, like
  * Roll). Cascade, Tape, Orbit, Slam and Mixed are time-driven and drawn by
  * MotionStage (./transitions). The line-by-line style (Stack) is LyricRise
- * (src/lyrics/rise), drawn by the wallpaper itself.
+ * (src/lyrics/rise) and Stars is LyricStars (src/lyrics/stars), both drawn by the
+ * wallpaper itself.
  *
  * Both stages run the shared beat engine (src/lib/beat.ts): word changes land on
  * the nearest beat or half-beat, kicks give the word being sung a small push,
@@ -170,48 +171,6 @@ function Stretch({ lines, index, sung }: StyleProps) {
             </span>
           ))}
         </p>
-      ))}
-    </section>
-  );
-}
-
-// ---------- Stars: each word a star, joined in order; a reticle on the word being sung. ----------
-
-function Stars({ lines, index, sung }: StyleProps) {
-  const nodes = useMemo(() => {
-    const out: Array<{ text: string; x: number; y: number; line: number; word: number; big: boolean }> = [];
-    for (let li = Math.max(0, index - 1); li <= index; li++) {
-      const line = lines[li];
-      if (!line) continue;
-      const r = seeded(li * 131 + 7);
-      line.words.forEach((w, wi) => {
-        const big = clean(w.text).length >= 6 && r() > 0.55;
-        out.push({ text: clean(w.text), x: 16 + r() * 68, y: 40 + r() * 34, line: li, word: wi, big });
-      });
-    }
-    return out;
-  }, [lines, index]);
-  const visible = nodes.filter((n) => n.line < index || n.word < sung);
-  const active = visible[visible.length - 1];
-  return (
-    <section className="ly ly-stars">
-      <svg className="ly-stars-lines" viewBox="0 0 100 100" preserveAspectRatio="none">
-        {visible.slice(1).map((n, i) => {
-          const a = visible[i];
-          return <line key={i} x1={a.x} y1={a.y} x2={n.x} y2={n.y} className={n.line < index ? "old" : ""} />;
-        })}
-      </svg>
-      {visible.map((n, i) => (
-        <span
-          key={`${n.line}-${n.word}`}
-          className={`ly-star${n === active ? " active" : ""}${n.line < index ? " old" : ""}${n.big ? " big" : ""}`}
-          style={{ left: `${n.x}vw`, top: `${n.y}vh` }}
-          data-now={n === active || undefined}
-        >
-          <i className="ly-star-dot" />
-          {n.text}
-          {n === active && <i className="ly-star-reticle" aria-hidden="true" key={i} />}
-        </span>
       ))}
     </section>
   );
@@ -467,10 +426,10 @@ function Roll({ lines, timeMs }: StyleProps) {
   );
 }
 
-// The globe (src/lyrics/globe), the book (src/lyrics/book), depth (src/lyrics/depth) and the
-// line-by-line style, Stack (LyricRise, src/lyrics/rise), are drawn by the wallpaper itself:
-// they need the song, not these lines.
-type ClassicStyle = Exclude<LyricStyle, MotionMode | "globe" | "book" | "depth" | "stack">;
+// The globe (src/lyrics/globe), the book (src/lyrics/book), depth (src/lyrics/depth), stars
+// (src/lyrics/stars) and the line-by-line style, Stack (LyricRise, src/lyrics/rise), are drawn
+// by the wallpaper itself: they need the song, not these lines.
+type ClassicStyle = Exclude<LyricStyle, MotionMode | "globe" | "book" | "depth" | "stars" | "poster" | "stack">;
 
 const STYLES: Record<ClassicStyle, (p: StyleProps) => React.ReactElement> = {
   drop: Drop,
@@ -479,7 +438,6 @@ const STYLES: Record<ClassicStyle, (p: StyleProps) => React.ReactElement> = {
   tube: Tube,
   lens: Lens,
   stretch: Stretch,
-  stars: Stars,
   chat: Chat,
   icons: Icons,
   roll: Roll,
@@ -498,7 +456,6 @@ const EMOJI_AT: Record<Exclude<ClassicStyle, "roll">, LyricWordOptions> = {
   lens: { settleMs: 120, place: "side" },
   // Both words are rebuilt on every word, so there's no waiting for this one to settle.
   stretch: { place: "side" },
-  stars: { settleMs: 80 },
   chat: { follow: true },
   icons: { follow: true },
 };
@@ -507,7 +464,7 @@ const DEFAULT_MOTION: MotionOptions = { size: 1, orbitLook: "flat", albumColours
 
 interface StageProps {
   lines: TimedLine[];
-  style: Exclude<LyricStyle, "globe" | "book" | "depth" | "stack">;
+  style: Exclude<LyricStyle, "globe" | "book" | "depth" | "stars" | "poster" | "stack">;
   /** Song time for the lyrics (offset and reading lead already applied). */
   timeMs: () => number;
   className?: string;

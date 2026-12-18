@@ -17,6 +17,7 @@
 //! - the icon guard, a second wallsong.exe started through Explorer, gives the
 //!   desktop icons back however this process ends (see main.rs).
 
+mod artist;
 mod cover;
 mod share;
 mod diag;
@@ -1568,6 +1569,12 @@ async fn fetch_lyrics(key: String, title: String, artist: String, album: String,
 /// for it, then get the answer from cover.rs's cache instead of asking the web again.
 static COVER_LOOKUPS: Mutex<Option<HashMap<String, Arc<tauri::async_runtime::Mutex<()>>>>> = Mutex::new(None);
 
+/// A photo of the artist (Deezer, exact name match) as a data URL, for the Poster lyric style.
+#[tauri::command]
+async fn lookup_artist_photo(artist: String) -> Option<String> {
+    artist::find_artist_photo(&artist).await
+}
+
 /// The song's real cover, looked up by title and artist (iTunes, then Deezer), as a data URL.
 /// For songs whose player hands over a browser's logo or nothing (src/lib/songArt.ts).
 #[tauri::command]
@@ -2052,6 +2059,7 @@ pub fn run() {
             fetch_lyrics,
             fetch_image,
             lookup_cover,
+            lookup_artist_photo,
             song_link,
             share::share_has_app,
             share::share_open,

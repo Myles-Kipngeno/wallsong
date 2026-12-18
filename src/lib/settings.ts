@@ -23,6 +23,7 @@ export const LYRIC_STYLES = [
   { id: "depth", label: "Depth", hint: "Fly through the words, one at a time" },
   { id: "globe", label: "Globe", hint: "The song wrapped round a glass ball that turns word by word" },
   { id: "book", label: "Book", hint: "Lyrics printed in a page of a novel, highlighted as they're sung" },
+  { id: "poster", label: "Poster", hint: "A kinetic lyric video around the artist, on a white page" },
 ] as const;
 
 export type LyricStyle = (typeof LYRIC_STYLES)[number]["id"];

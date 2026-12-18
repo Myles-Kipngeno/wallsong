@@ -250,77 +250,6 @@
   to { transform: scaleY(2.5) scaleX(0.76) skewX(5deg); }
 }
 
-/* ---------- Stars ---------- */
-
-.ly-stars-lines {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-}
-.ly-stars-lines line {
-  stroke: color-mix(in srgb, var(--ly-text) 70%, transparent);
-  stroke-width: 0.06;
-  vector-effect: non-scaling-stroke;
-  stroke-width: 1.2px;
-  animation: fade-in 500ms ease-out both;
-}
-.ly-stars-lines line.old { stroke: color-mix(in srgb, var(--ly-text) 25%, transparent); }
-
-.ly-star {
-  position: absolute;
-  transform: translate(-50%, -50%);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 0.6vh;
-  font-family: var(--ly-font);
-  font-weight: var(--ly-weight);
-  font-size: calc(2.2vh * var(--ly-size, 1));
-  color: var(--ly-sec);
-  animation: fade-in 500ms ease-out both;
-}
-.ly-star.old { opacity: 0.35; }
-.ly-star.active {
-  color: var(--ly-text);
-  font-size: calc(3.4vh * var(--ly-size, 1));
-  text-shadow: 0 0 18px var(--ly-hi);
-}
-.ly-star.big.active { font-size: calc(6.5vh * var(--ly-size, 1)); }
-
-.ly-star-dot {
-  width: 0.9vh;
-  height: 0.9vh;
-  border-radius: 50%;
-  background: var(--ly-hi);
-  box-shadow: 0 0 10px var(--ly-hi);
-}
-
-.ly-star-reticle {
-  position: absolute;
-  top: 0.45vh;
-  left: 50%;
-  width: 4.5vh;
-  height: 4.5vh;
-  border: 1.5px solid var(--ly-text);
-  border-radius: 50%;
-  transform: translate(-50%, -50%);
-  animation: reticle 700ms ease-out both;
-}
-.ly-star-reticle::before,
-.ly-star-reticle::after {
-  content: "";
-  position: absolute;
-  background: var(--ly-text);
-}
-.ly-star-reticle::before { left: 50%; top: -0.9vh; bottom: -0.9vh; width: 1.5px; transform: translateX(-50%); }
-.ly-star-reticle::after { top: 50%; left: -0.9vh; right: -0.9vh; height: 1.5px; transform: translateY(-50%); }
-
-@keyframes reticle {
-  from { transform: translate(-50%, -50%) scale(2.2) rotate(45deg); opacity: 0; }
-  to { transform: translate(-50%, -50%) scale(1); opacity: 1; }
-}
-
 /* ---------- Chat ---------- */
 
 .ly-chat {
@@ -455,10 +384,6 @@
   -webkit-background-clip: text;
   background-clip: text;
 }
-
-/* Stars: the star being sung pulses on the kick and its dot glows brighter through the word. */
-.ly-star[data-now] { scale: calc(1 + var(--punch, 0) * 0.08); }
-.ly-star[data-now] .ly-star-dot { box-shadow: 0 0 calc(10px + var(--p, 0) * 16px) var(--ly-hi); }
 
 /* Chat: the newest message bumps on the kick; the word just typed shows in the highlight colour. */
 .ly-bubble.now { scale: calc(1 + var(--punch, 0) * 0.025); transform-origin: 0% 100%; }

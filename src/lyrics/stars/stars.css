@@ -1,0 +1,9 @@
+/* The Stars lyric style on the wallpaper (StarsStage.tsx). The sky itself: src/components/LyricStars.css. */
+
+/* The whole screen; LyricStars keeps its stars in the middle band, clear of the clock and the player bar. */
+.stars-stage {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}

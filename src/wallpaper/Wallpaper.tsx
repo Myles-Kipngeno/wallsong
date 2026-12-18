@@ -18,6 +18,8 @@ import { LyricsStage } from "../lyrics/LyricsStage";
 import { GlobeStage } from "../lyrics/globe/GlobeStage";
 import { BookStage } from "../lyrics/book/BookStage";
 import { DepthStage, useCovered } from "../lyrics/depth/DepthStage";
+import { StarsStage } from "../lyrics/stars/StarsStage";
+import { PosterStage } from "../lyrics/poster/PosterStage";
 import { RiseStage } from "../lyrics/rise/RiseStage";
 import { LyricEmojis } from "../components/LyricEmojis";
 import { DEBUG_CLEAN, LYRICS_DEBUG, LyricsDebug, type MotionOptions } from "../lyrics/transitions";
@@ -194,6 +196,9 @@ function Scene({
   // (.stage.paper). Over a music video the page goes clear, so the video shows through.
   const book = withWords && ly.visible && !LYRICS_DEBUG && !DEBUG_CLEAN && lyricStyle === "book";
   const paper = book && !withVideo;
+  // Poster style: draws its own white page (and its own emoji showers) while it has a song's
+  // synced lyrics to show, so the background and the emoji layer step aside.
+  const poster = withWords && ly.visible && !LYRICS_DEBUG && lyricStyle === "poster" && lyrics.kind === "synced" && !!track;
   usePaperAnnounce(paper, glass);
   // A hidden player still streams and decodes its video: shrink it so YouTube drops to its smallest version.
   useEffect(() => {
@@ -219,6 +224,7 @@ function Scene({
           covers it. Shine adds no streaks while they can't be seen (covered, or under a video). */}
       {!clean &&
         !paper &&
+        !poster &&
         (background === "shine" ? (
           <Shine art={songArt.art} colors={palette} getPulse={bassLevel} getBeatCount={kickCount} playing={playing} active={!covered && !withVideo} />
         ) : (
@@ -238,6 +244,14 @@ function Scene({
       {withWords && ly.visible && !LYRICS_DEBUG && lyricStyle === "depth" && (
         <DepthStage lines={lyrics.kind === "synced" ? lyrics.raw : null} track={track} timeMs={timeMs} />
       )}
+      {/* Stars style: the lyrics draw a constellation, fed like Depth. */}
+      {withWords && ly.visible && !LYRICS_DEBUG && lyricStyle === "stars" && (
+        <StarsStage lines={lyrics.kind === "synced" ? lyrics.raw : null} track={track} timeMs={timeMs} />
+      )}
+      {/* Poster style: a kinetic lyric video around the artist, fed like Depth. */}
+      {poster && lyrics.kind === "synced" && (
+        <PosterStage lines={lyrics.raw} track={track} timeMs={timeMs} cover={songArt.art ?? undefined} emojis={ly.emojis} />
+      )}
       {withWords && settings.clock.visible && !clean && extras.mounted && <Clock settings={settings.clock} />}
       {withWords && ly.visible && LYRICS_DEBUG && (
         <LyricsDebug songLines={lyrics.kind === "synced" ? lyrics.lines : NO_LINES} songTimeMs={timeMs} style={ly.style} options={motion} />
@@ -246,7 +260,7 @@ function Scene({
         <>
           {/* The line-by-line style (Stack): lines rising in a wave, the current one filling word by word. */}
           {lyrics.kind === "synced" && lyricStyle === "stack" && <RiseStage lines={lyrics.raw} track={track} timeMs={timeMs} />}
-          {lyrics.kind === "synced" && lyricStyle !== "globe" && lyricStyle !== "book" && lyricStyle !== "depth" && lyricStyle !== "stack" && (
+          {lyrics.kind === "synced" && lyricStyle !== "globe" && lyricStyle !== "book" && lyricStyle !== "depth" && lyricStyle !== "stars" && lyricStyle !== "poster" && lyricStyle !== "stack" && (
             <LyricsStage lines={lyrics.lines} style={lyricStyle} timeMs={timeMs} motion={motion} getPulse={bassLevel} getBeatCount={kickCount} />
           )}
           {lyrics.kind === "instrumental" && <p className="lyrics-note">♪</p>}
@@ -254,7 +268,7 @@ function Scene({
           {track && lyrics.kind === "plain" && <p className="lyrics-note small">Only unsynced lyrics found</p>}
           {/* Emojis next to sung words (love, home, fire...), for every style: above the lyrics,
               under the controls (their own window). Tray > Lyric emojis turns them off. */}
-          {lyrics.kind === "synced" && <LyricEmojis enabled={ly.emojis} getPulse={bassLevel} getBeatCount={kickCount} />}
+          {lyrics.kind === "synced" && !poster && <LyricEmojis enabled={ly.emojis} getPulse={bassLevel} getBeatCount={kickCount} />}
         </>
       )}
       {settings.glow.visible && !clean && !paper && extras.mounted && <GlowCanvas settings={settings.glow} palette={palette} playing={playing} />}

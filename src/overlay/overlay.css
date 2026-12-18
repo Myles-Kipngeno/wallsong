@@ -621,6 +621,9 @@ p.empty { margin: 0; padding: 4vh 2vh; text-align: center; color: var(--muted); 
 .tp-globe-frame { position: absolute; left: 0; top: 0; transform-origin: 0 0; pointer-events: none; line-height: normal; }
 /* Book: a scrap of the printed page, one lyric in bold with the marker on it. */
 .tp-book { background: #eceef2; }
+.tp-poster { background: radial-gradient(120% 90% at 50% 45%, #fbfaf7 0%, #f2f0eb 60%, #e4e1da 100%); }
+.tp-poster b { display: flex; flex-direction: column; align-items: center; font-family: Anton, sans-serif; font-weight: 400; font-size: 2em; line-height: 0.9; color: #0e0e0e; }
+.tp-poster b small { font-size: 0.42em; line-height: 1; }
 .tp-book-page { padding: 0 6%; font-family: Georgia, serif; font-size: 0.62em; line-height: 1.35; text-align: justify; color: rgba(70, 72, 80, 0.78); }
 .tp-book .tp-book-page b { display: inline; font-family: Inter, sans-serif; font-weight: 700; color: #15151b; }
 .tp-book mark { padding: 0 0.1em; border-radius: 0.15em; background: #ffa6c9; color: inherit; }
@@ -635,10 +638,14 @@ p.empty { margin: 0; padding: 4vh 2vh; text-align: center; color: var(--muted); 
 .tp-lens b { display: flex; font-family: "Archivo Black", sans-serif; font-size: 1.1em; }
 .tp-lens b span { display: inline-block; margin: 0 0.06em; }
 .tp-stretch b { font-family: Anton, sans-serif; font-size: 1.1em; transform: scaleY(2.2) scaleX(0.8); color: #ff3d6a; text-shadow: 0 0 8px #ff3d6a; }
-.tp-stars svg { width: 90%; }
-.tp-stars polyline { fill: none; stroke: rgba(255, 255, 255, 0.6); stroke-width: 0.8; }
-.tp-stars circle { fill: #ff9a3d; }
-.tp-stars circle.ring { fill: none; stroke: #fff; stroke-width: 0.8; }
+.tp-stars svg { width: 94%; overflow: visible; }
+.tp-stars polyline,
+.tp-stars line { fill: none; stroke: rgba(255, 255, 255, 0.75); stroke-width: 0.45; stroke-linecap: round; }
+.tp-stars line.extra { stroke: rgba(255, 255, 255, 0.5); }
+.tp-stars path { fill: #fff; filter: drop-shadow(0 0 1.2px rgba(255, 255, 255, 0.9)); }
+.tp-stars circle.ring { fill: none; stroke: #fff; stroke-width: 0.45; }
+.tp-stars text { fill: rgba(255, 255, 255, 0.9); font-family: Inter, sans-serif; font-weight: 700; font-size: 3.4px; text-anchor: middle; dominant-baseline: middle; }
+.tp-stars text.now { fill: #fff; font-weight: 800; font-size: 7.5px; }
 .tp-chat { align-items: stretch; gap: 4px; padding: 0 10%; }
 .tp-chat i { font-style: normal; font-size: 0.7em; padding: 3px 7px; border-radius: 9px; background: #44444f; align-self: flex-start; }
 .tp-chat i.b2 { background: #ff6a3d; align-self: flex-end; }

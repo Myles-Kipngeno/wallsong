@@ -280,7 +280,7 @@ export function SettingsPanel({
                 </button>
               ))}
             </div>
-            <p className="set-hint">Stack, Stars and Icons use this font; the other styles have their own lettering.</p>
+            <p className="set-hint">Stack and Icons use this font; the other styles have their own lettering.</p>
             <Slider label="Text size" value={ly.size} min={0.6} max={1.8} step={0.05} format={pct} onChange={(size) => void saveSettings({ lyrics: { size } })} />
             {(ly.style === "orbit" || ly.style === "mixed") && (
               <Segmented
@@ -685,6 +685,20 @@ function GlobePreview() {
   );
 }
 
+/** The Stars tile's constellation (in its 100 x 56 drawing); the last word is the one being sung. */
+const STARS_TILE = [
+  { word: "your", x: 12, y: 30 },
+  { word: "words", x: 28, y: 15 },
+  { word: "draw", x: 43, y: 31 },
+  { word: "the", x: 58, y: 17 },
+  { word: "stars", x: 79, y: 24 },
+];
+
+/** A four-point star: thin rays `rx` across and `ry` up, `w` wide at the middle. */
+function starPath(x: number, y: number, rx: number, ry: number, w: number): string {
+  return `M${x - rx},${y}L${x},${y - w}L${x + rx},${y}L${x},${y + w}Z M${x},${y - ry}L${x + w},${y}L${x},${y + ry}L${x - w},${y}Z`;
+}
+
 /** Tiny static sample of each lyric style for the gallery (Globe, Depth and the motion styles move). */
 function StylePreview({ id }: { id: string }) {
   if (id === "globe") return <GlobePreview />;
@@ -721,18 +735,24 @@ function StylePreview({ id }: { id: string }) {
         </>
       );
     case "stars":
+      // A small constellation like the wallpaper's: four-point stars with their names, joined
+      // in order (and one extra link), the word being sung ringed with long rays, its name big.
       return (
         <svg viewBox="0 0 100 56">
-          <polyline points="14,40 38,18 62,34 86,14" />
-          {[
-            [14, 40],
-            [38, 18],
-            [62, 34],
-            [86, 14],
-          ].map(([x, y]) => (
-            <circle key={x} cx={x} cy={y} r="2.4" />
-          ))}
-          <circle cx="86" cy="14" r="7" className="ring" />
+          <polyline points={STARS_TILE.map((s) => `${s.x},${s.y}`).join(" ")} />
+          <line x1={STARS_TILE[0].x} y1={STARS_TILE[0].y} x2={STARS_TILE[2].x} y2={STARS_TILE[2].y} className="extra" />
+          {STARS_TILE.map((s, i) => {
+            const now = i === STARS_TILE.length - 1;
+            return (
+              <g key={s.word}>
+                <path d={starPath(s.x, s.y, now ? 11 : 2.6, now ? 8 : 2.2, now ? 0.55 : 0.4)} />
+                {now && <circle cx={s.x} cy={s.y} r="5.2" className="ring" />}
+                <text x={s.x} y={s.y + (now ? 13.5 : 5.6)} className={now ? "now" : undefined}>
+                  {s.word}
+                </text>
+              </g>
+            );
+          })}
         </svg>
       );
     case "chat":
@@ -757,6 +777,13 @@ function StylePreview({ id }: { id: string }) {
               {c}
             </span>
           ))}
+        </b>
+      );
+    case "poster":
+      return (
+        <b>
+          <small>YOUR WORDS</small>
+          LAND
         </b>
       );
     default:
