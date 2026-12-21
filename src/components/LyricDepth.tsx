@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import "@fontsource/inter/800.css";
 import "./LyricDepth.css";
 import { buildTimedLines, type LyricLineIn } from "../lib/wordTiming";
+import { groupFast } from "../lib/wordGroups";
 import { emitLyricWord } from "../lib/lyricEvents";
 
 // The "Depth" lyric style: a tunnel of words, one word at a time.
@@ -76,6 +77,9 @@ interface DepthWord {
   x: number;
 }
 
+/** Longest run of fast words shown as one. */
+const MAX_GROUP_CHARS = 15;
+
 /** Small deterministic hash so each word keeps its spot between renders. */
 function rand(i: number): number {
   let h = Math.imul(i + 1, 2654435761) >>> 0;
@@ -130,8 +134,12 @@ export function LyricDepth({ lines, getTime, getPulse, getBeatCount, songEnd }: 
 
   const words = useMemo<DepthWord[]>(() => {
     const out: DepthWord[] = [];
-    for (const line of buildTimedLines(lines, songEnd)) {
-      for (const w of line.words) {
+    const timed = buildTimedLines(lines, songEnd);
+    for (const [n, line] of timed.entries()) {
+      // Fast words travel together, so each stop lasts long enough to read.
+      const groups = groupFast(line.words, timed[n + 1]?.time ?? line.end + 2, MAX_GROUP_CHARS, 4);
+      for (const g of groups) {
+        const w = { text: line.words.slice(g.first, g.last + 1).map((x) => x.text).join(" "), start: line.words[g.first].start };
         const i = out.length;
         // Alternate sides, with the odd repeat, so the stream zig-zags.
         const side = (i % 2 === 0 ? 1 : -1) * (rand(i * 7 + 3) < 0.22 ? -1 : 1);

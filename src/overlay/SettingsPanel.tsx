@@ -7,7 +7,7 @@ import { call } from "../lib/bus";
 import { inTauri } from "../lib/native";
 import { CLOCK_FONTS, LYRIC_FONTS } from "../lib/fonts";
 import { GLOW_STYLE_HINTS } from "../components/GlowCanvas";
-import { BACKGROUNDS, CARD_LAYOUTS, LYRIC_STYLES, isSceneStyle, saveSettings, type DisplayRole, type LyricStyle, type Settings } from "../lib/settings";
+import { BACKGROUNDS, CARD_LAYOUTS, CANVAS_STYLES, LYRIC_STYLES, isSceneStyle, saveSettings, type DisplayRole, type LyricStyle, type Settings } from "../lib/settings";
 import { checkForUpdates, installUpdate, type UpdateStatus } from "../lib/updater";
 import { quitWallsong } from "../lib/lifecycle";
 import type { Place, WsState } from "../lib/types";
@@ -190,8 +190,8 @@ function ColourRow({ label, value, onChange }: { label: string; value: string; o
 
 const pct = (v: number) => `${Math.round(v * 100)}%`;
 
-/** The style gallery: the newest (Poster, Stars, Book, Globe, Depth, Cascade, Tape, Orbit, Slam, Mixed, Roll) first. */
-const NEWEST = ["poster", "stars", "book", "globe", "depth", "cascade", "tape", "orbit", "slam", "mixed", "roll"];
+/** The style gallery: the newest (the canvas ones, Ribbon, Poster, Stars, Book, Globe, Depth, Cascade, Tape, Orbit, Slam, Mixed, Roll) first. */
+const NEWEST = [...CANVAS_STYLES, "ribbon", "poster", "stars", "book", "globe", "depth", "cascade", "tape", "orbit", "slam", "mixed", "roll"];
 const GALLERY = [...NEWEST.map((id) => LYRIC_STYLES.find((s) => s.id === id)!), ...LYRIC_STYLES.filter((s) => !NEWEST.includes(s.id))];
 
 const isSection = (s: string | undefined): s is Section => SECTIONS.some((x) => x.id === s);
@@ -778,6 +778,100 @@ function StylePreview({ id }: { id: string }) {
             </span>
           ))}
         </b>
+      );
+    case "woofer":
+      return (
+        <svg viewBox="0 0 100 56">
+          {[27, 22, 17, 12].map((r, i) => (
+            <circle key={r} cx="50" cy="28" r={r} className={i % 2 ? "cone" : "ring"} />
+          ))}
+          <text x="50" y="35">BASS</text>
+        </svg>
+      );
+    case "shatter":
+      return (
+        <svg viewBox="0 0 100 56">
+          <text x="50" y="41">BREAK</text>
+          <path d="M44 -2 L48 17 L41 28 L52 38 L47 58 M48 17 L66 9 L82 -2 M52 38 L74 44 L104 40 M41 28 L20 33 L-4 27" />
+        </svg>
+      );
+    case "skyline":
+      return (
+        <svg viewBox="0 0 100 56">
+          {[..."STREET"].map((c, i) => {
+            const top = [34, 27, 37, 30, 25, 35][i];
+            return (
+              <g key={i} className={i < 4 ? "on" : undefined}>
+                <rect x={11 + i * 13} y={top} width="12" height={56 - top} />
+                <path d={`M${14 + i * 13} ${top + 5}v20M${18 + i * 13} ${top + 5}v20`} />
+                <text x={17 + i * 13} y={top - 1}>{c}</text>
+              </g>
+            );
+          })}
+        </svg>
+      );
+    case "vinyl":
+      return (
+        <svg viewBox="0 0 100 56">
+          {[46, 41, 27, 22].map((r) => (
+            <circle key={r} cx="50" cy="58" r={r} />
+          ))}
+          <circle cx="50" cy="58" r="16" className="label" />
+          <path id="tp-vinyl-line" className="line" d="M18 58 A32 32 0 0 1 82 58" />
+          <text>
+            <textPath href="#tp-vinyl-line" startOffset="50%">
+              spin <tspan>THE</tspan> track
+            </textPath>
+          </text>
+        </svg>
+      );
+    case "swarm":
+      return (
+        <svg viewBox="0 0 100 56">
+          <text x="50" y="38">SPARK</text>
+          {Array.from({ length: 46 }, (_, i) => (
+            <rect key={i} x={(i * 37) % 99} y={(i * 23) % 55} width={1 + (i % 3) * 0.5} height={1 + (i % 3) * 0.5} className={i % 2 ? "c1" : undefined} />
+          ))}
+        </svg>
+      );
+    case "arena":
+      return (
+        <svg viewBox="0 0 100 56">
+          <path className="beam" d="M20 38L2 0M20 38L14 0M20 38L-6 14M80 38L98 0M80 38L86 0M80 38L106 14" />
+          <rect x="17" y="8" width="66" height="30" />
+          <text x="50" y="30">HANDS UP</text>
+          <path className="crowd" d="M2 60v-8a3 3 0 1 1 6 0v8ZM9 60l1 -15h1.6l1 15ZM14 60v-5a3 3 0 1 1 6 0v5ZM21 60l1 -12h1.6l1 12ZM26 60v-9a3 3 0 1 1 6 0v9ZM33 60l1 -16h1.6l1 16ZM39 60v-6a3 3 0 1 1 6 0v6ZM46 60l1 -13h1.6l1 13ZM51 60v-8a3 3 0 1 1 6 0v8ZM58 60l1 -15h1.6l1 15ZM63 60v-5a3 3 0 1 1 6 0v5ZM70 60l1 -12h1.6l1 12ZM75 60v-9a3 3 0 1 1 6 0v9ZM82 60l1 -16h1.6l1 16ZM87 60v-7a3 3 0 1 1 6 0v7ZM94 60l1 -14h1.6l1 14Z" />
+        </svg>
+      );
+    case "thunder":
+      return (
+        <svg viewBox="0 0 100 56">
+          <path className="cloud" d="M14 12a8 8 0 0 1 10-9a12 12 0 0 1 22-2a11 11 0 0 1 20 2a9 9 0 0 1 18 9Z" />
+          <path className="bolt" d="M56 10L49 18L55 21L46 31" />
+          <text x="50" y="47">STORM</text>
+        </svg>
+      );
+    case "neon":
+      return (
+        <svg viewBox="0 0 100 56">
+          <path d="M28 0v9M72 0v9" />
+          <rect x="14" y="9" width="72" height="38" rx="6" />
+          <text x="50" y="34">tonight</text>
+        </svg>
+      );
+    case "ribbon":
+      // The ribbon, turned over at both ends, with its words along the curve.
+      return (
+        <svg viewBox="0 0 100 56">
+          <path className="back" d="M-4 14 Q6 10 16 27 L14 36 Q4 24 -4 25Z M104 38 Q94 44 84 27 L86 19 Q96 30 104 28Z" />
+          <path className="front" d="M13 24 Q34 12 52 21 T87 16 L87 33 Q70 45 50 38 T13 40Z" />
+          <path id="tp-ribbon-line" fill="none" d="M17 35 Q35 23 52 32 T85 27" />
+          <text>
+            <textPath href="#tp-ribbon-line" startOffset="50%">
+              your <tspan>words</tspan> flow
+            </textPath>
+          </text>
+        </svg>
       );
     case "poster":
       return (

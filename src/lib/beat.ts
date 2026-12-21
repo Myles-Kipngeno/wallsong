@@ -17,6 +17,8 @@ export const SNAP_EARLY = 0.1;
 export const SNAP_LATE = 0.14;
 /** Every word stays put at least this long (ms) so quick words still land. */
 export const MIN_HOLD_MS = 130;
+/** Behind by more than two words, but by less than this (s): still following, not a seek. */
+const CATCH_UP_S = 1;
 
 export class BeatTracker {
   /** performance.now() of the last kick. */
@@ -122,6 +124,14 @@ export class WordStepper {
   update(now: number, t: number, words: StepWord[], beats: BeatTracker, beatNow: boolean): "jump" | "step" | null {
     if (!words.length) return null;
     const due = Math.max(0, wordAt(words, t));
+    // Fell behind in very fast lyrics (each word is held a moment): catch up. Only a word that was
+    // due long ago means a seek.
+    if (!this.fresh && due > this.k + 2 && t - words[this.k + 1].start < CATCH_UP_S) {
+      this.k = due;
+      this.stepAt = now;
+      this.shownAt = t;
+      return "step";
+    }
     if (this.fresh || due > this.k + 2 || due < this.k - 1) {
       this.fresh = false;
       this.k = due;

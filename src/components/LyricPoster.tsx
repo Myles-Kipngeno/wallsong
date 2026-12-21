@@ -3,28 +3,34 @@ import "@fontsource/anton/400.css";
 import "./LyricPoster.css";
 import { buildTimedLines, type LyricLineIn } from "../lib/wordTiming";
 import { BeatTracker, WordStepper } from "../lib/beat";
+import { READ_S } from "../lib/wordGroups";
 import { emojiFor } from "../lib/emojiWords";
-import { usePosterImage, type PosterImage } from "../lib/posterImage";
+import type { WordInsets } from "../lib/shelfLayout";
+import { usePosterImage } from "../lib/posterImage";
 
 // The "Poster" lyric style: a kinetic lyric video.
 //
-// Each lyric line is a scene: a picture (the artist cut out of their photo, or
-// the song's cover) and the line set in huge condensed capitals, the first
+// Each lyric line is a scene: a picture (the artist cut out of their photo, when
+// there is one) and the line set in huge condensed capitals, the first
 // words smaller and the last word (the punchline) giant. Words appear as
-// they're sung, flashing light grey and snapping to black. The camera never
+// they're sung, soft at first and snapping to full brightness. The page is a deep
+// shade of the song's album colour (--c1, set by the wallpaper), so the light
+// words, the clock and the white controls all read on it. The camera never
 // stops: inside a scene it keeps pushing in, pulling back, rolling or panning,
 // and the words and picture move together as one world.
 //
 // Scenes change with the cuts of a lyric video: the scene rushes into the
-// camera and the screen flashes white; it whips up or sideways with a blur and
+// camera and the screen flashes; it whips up or sideways with a blur and
 // the next one swings in from the other side; it shrinks away while the next
 // starts close and pulls back; or after a flash the picture flies in from a
 // corner. Scene layouts: the artist beside the words, standing in the middle
-// of a giant word, a close-up of the face with the words printed across it in
-// red, small at the top over the words, a crowd of copies at different depths
+// of a giant word, a close-up of the face with the words printed across it,
+// small at the top over the words, a crowd of copies at different depths
 // in front of the words, the words lying on the floor in perspective, or the
-// words alone. With the cover: a tilted print, a full-screen close-up, a small
-// print over the words, a fanned stack.
+// words alone. Without an artist photo: the words alone, or on the floor.
+//
+// The words keep to the space the controls leave free ("insets"): below the
+// clock, above the player bar, right of the song list.
 //
 // Beats: word changes land on the beat (shared WordStepper) and every kick
 // gives the page a small punch. Words like money, love or fire send a shower of
@@ -40,22 +46,24 @@ export interface LyricPosterProps {
   getBeatCount?: () => number;
   /** Track length in seconds, so the last line knows when to stop. */
   songEnd?: number;
-  /** The song's cover (data URL or URL), used when there's no artist photo. */
-  cover?: string;
   /** The artist as the player reports it, to find their photo. */
   artist?: string;
   /** Emoji showers for matching words; follows the app's emoji toggle. */
   emojis?: boolean;
   /** For previews: a photo to cut the person out of instead of looking the artist up. */
   photo?: string;
+  /** Space (px) the clock, the player bar and the song list take: words stay out of it. */
+  insets?: WordInsets;
 }
 
-type Look = "beside" | "between" | "close" | "top" | "crowd" | "floor" | "plain" | "print" | "stack";
+const NO_INSETS: WordInsets = { top: 0, bottom: 0, left: 0 };
+
+type Look = "beside" | "between" | "close" | "top" | "crowd" | "floor" | "plain";
 type Enter = "cut" | "below" | "right" | "pull" | "fly" | "fadein";
 type Exit = "through" | "up" | "left" | "shrink" | "fade";
 type Drift = "push" | "pull" | "roll" | "pan" | "float";
 
-/** The cuts between scenes: how the old one leaves, how the new one arrives, and a white flash or not. */
+/** The cuts between scenes: how the old one leaves, how the new one arrives, and a flash or not. */
 const CUTS: Array<{ exit: Exit; enter: Enter; flash: boolean }> = [
   { exit: "through", enter: "cut", flash: true },
   { exit: "up", enter: "below", flash: false },
@@ -65,7 +73,6 @@ const CUTS: Array<{ exit: Exit; enter: Enter; flash: boolean }> = [
 ];
 const DRIFTS: Drift[] = ["push", "pull", "roll", "pan", "float"];
 const PERSON_LOOKS: Look[] = ["beside", "between", "close", "top", "crowd", "floor", "plain", "beside", "between"];
-const COVER_LOOKS: Look[] = ["print", "close", "top", "stack", "floor", "plain", "print"];
 const PLAIN_LOOKS: Look[] = ["plain", "floor", "plain"];
 
 /** Longest line kept as one scene; longer lines are split in two. */
@@ -78,7 +85,7 @@ const IDLE_GAP = 2.2;
 const EXIT_MS = 260;
 const ENTER_MS = 430;
 const FADE_MS = 650;
-/** In a flash cut, the white comes this long (ms) into the old scene rushing at the camera. */
+/** In a flash cut, the flash comes this long (ms) into the old scene rushing at the camera. */
 const FLASH_AT_MS = 130;
 /** Emoji showers: how many, and at most one every this long (ms). */
 const SHOWER_COUNT = 9;
@@ -177,7 +184,7 @@ function rowsFor(ids: number[], words: PWord[]): number[][] {
 }
 
 /** Splits the song into scenes (one lyric line each), with their rows, layout, cut and camera move. */
-function buildScenes(lines: LyricLineIn[], songEnd: number | undefined, kind: PosterImage["kind"] | "none"): { words: PWord[]; scenes: Scene[] } {
+function buildScenes(lines: LyricLineIn[], songEnd: number | undefined, hasPerson: boolean): { words: PWord[]; scenes: Scene[] } {
   const words: PWord[] = [];
   const groups: number[][] = [];
   let group: number[] = [];
@@ -221,7 +228,7 @@ function buildScenes(lines: LyricLineIn[], songEnd: number | undefined, kind: Po
     split.push(g.slice(0, at), g.slice(at));
   }
 
-  const looks = kind === "person" ? PERSON_LOOKS : kind === "cover" ? COVER_LOOKS : PLAIN_LOOKS;
+  const looks = hasPerson ? PERSON_LOOKS : PLAIN_LOOKS;
   const scenes: Scene[] = [];
   const recent: Look[] = [];
   let lastCut = -1;
@@ -233,7 +240,7 @@ function buildScenes(lines: LyricLineIn[], songEnd: number | undefined, kind: Po
       look = looks[(looks.indexOf(look) + 1) % looks.length];
     }
     const rows = rowsFor(ids, words);
-    if (look === "floor" && rows.length > 3) look = kind === "person" ? "between" : "plain";
+    if (look === "floor" && rows.length > 3) look = hasPerson ? "between" : "plain";
     recent.push(look);
     if (recent.length > 2) recent.shift();
     let cut = Math.floor(r(2) * CUTS.length);
@@ -266,17 +273,15 @@ function width100(text: string): number {
   return Math.max(1, measureCtx.measureText(text).width);
 }
 
-/** Per look: [first rows width, punchline width, first rows max height, punchline max height, whole block max height] as shares of the screen. */
+/** Per look: [first rows width, punchline width, first rows max height, punchline max height, whole block max height] as shares of the space the words have. */
 const BOX: Record<Look, [number, number, number, number, number]> = {
-  beside: [0.5, 0.58, 0.15, 0.34, 0.82],
-  between: [0.66, 0.92, 0.15, 0.44, 0.86],
-  close: [0.42, 0.46, 0.1, 0.22, 0.56],
+  beside: [0.5, 0.58, 0.17, 0.42, 0.94],
+  between: [0.66, 0.92, 0.17, 0.54, 0.94],
+  close: [0.42, 0.46, 0.14, 0.32, 0.8],
   top: [0.7, 0.86, 0.13, 0.3, 0.52],
   crowd: [0.7, 0.9, 0.14, 0.36, 0.62],
   floor: [0.8, 0.94, 0.2, 0.5, 0.75],
-  plain: [0.7, 0.9, 0.16, 0.44, 0.86],
-  print: [0.62, 0.84, 0.14, 0.36, 0.8],
-  stack: [0.66, 0.88, 0.13, 0.32, 0.58],
+  plain: [0.7, 0.9, 0.18, 0.56, 0.94],
 };
 /** The punchline of a "between" scene is spread out so the artist can stand in it. */
 const SPREAD_EM = 0.42;
@@ -298,8 +303,8 @@ function rowSizes(scene: Scene, words: PWord[], W: number, H: number): number[] 
   return sizes.map((s) => Math.round(s * fit));
 }
 
-/** Where the block of words sits (% of the screen) and whether it's in front of the picture. */
-function blockPlace(look: Look, kind: PosterImage["kind"] | "none", jitter: number): { x: number; y: number; front: boolean } {
+/** Where the block of words sits (% of the space the words have) and whether it's in front of the picture. */
+function blockPlace(look: Look, jitter: number): { x: number; y: number; front: boolean } {
   const side = jitter < 0 ? -1 : 1;
   switch (look) {
     case "beside":
@@ -307,70 +312,59 @@ function blockPlace(look: Look, kind: PosterImage["kind"] | "none", jitter: numb
     case "between":
       return { x: 50, y: 50, front: false };
     case "close":
-      return kind === "person" ? { x: 27, y: 56, front: true } : { x: 50, y: 50, front: true };
+      return { x: 27, y: 56, front: true };
     case "top":
       return { x: 50, y: 70, front: true };
     case "crowd":
       return { x: 50, y: 36, front: false };
     case "floor":
       return { x: 50, y: 74, front: true };
-    case "print":
-      return { x: 50 + jitter * 4, y: 49, front: true };
-    case "stack":
-      return { x: 50, y: 33, front: true };
     default:
       return { x: 50, y: 48, front: true };
   }
 }
 
-/** The picture's transform for a look ("rest" is the page with no words). */
-function placeImage(look: Look | "rest", img: PosterImage, W: number, H: number, jitter: number): { t: string; dark?: boolean } | null {
+/** Height of the cut-out at scale 1, as a share of the screen. */
+const PERSON_SHARE = 0.86;
+
+/**
+ * The artist's transform for a look ("rest" is the page with no words). The cut-out stands on
+ * the bottom edge, scaled from the feet, and never taller than the space under the clock.
+ */
+function placeImage(look: Look | "rest", stageW: number, H: number, top: number, wordsH: number, jitter: number): string | null {
   const side = jitter < 0 ? -1 : 1;
-  if (img.kind === "person") {
-    // The cut-out stands on the bottom edge, 86% of the screen tall, scaled from the feet.
-    switch (look) {
-      case "rest":
-        return { t: "translateX(-50%) scale(0.92)" };
-      case "beside":
-        return { t: `translateX(-50%) translateX(${(side * (20 + 6 * Math.abs(jitter))).toFixed(1)}vw) scale(0.95)` };
-      case "between":
-        return { t: "translateX(-50%) scale(0.72)" };
-      case "close": {
-        // Zoom on the face (about a fifth down the cut-out), a bit right of centre.
-        const s = 2.3;
-        const ty = 40 - 100 + 86 * (1 - 0.2) * s;
-        return { t: `translateX(-50%) translateX(14vw) translateY(${ty.toFixed(1)}vh) scale(${s})` };
-      }
-      case "top":
-        return { t: "translateX(-50%) translateY(-58vh) scale(0.42)" };
-      case "crowd":
-        return { t: "translateX(-50%) translateY(-6vh) scale(0.6)" };
-      case "floor":
-        return { t: "translateX(-50%) translateY(-26vh) scale(0.55)" };
-      default:
-        return null;
-    }
-  }
-  const fill = (Math.max(W, H) / (H * 0.62)) * 1.08;
+  const tallest = (H - top) / (H * PERSON_SHARE);
+  const stand = (s: number) => Math.min(s, tallest).toFixed(3);
   switch (look) {
     case "rest":
-      return { t: "translate(-50%, -50%) rotate(-3deg)" };
-    case "print":
-      return { t: `translate(-50%, -50%) translateX(${(jitter * 8).toFixed(1)}vw) translateY(3vh) rotate(${(-4 + jitter * 3).toFixed(1)}deg)` };
-    case "close":
-      return { t: `translate(-50%, -50%) scale(${fill.toFixed(3)})`, dark: true };
-    case "top":
-      return { t: "translate(-50%, -50%) translateY(-24vh) scale(0.46) rotate(-3deg)" };
-    case "stack":
-      return { t: "translate(-50%, -50%) translateY(12vh) scale(0.6)" };
-    case "floor":
-      return { t: "translate(-50%, -50%) translateY(-20vh) scale(0.5) rotate(3deg)" };
+      return `translateX(-50%) scale(${stand(0.92)})`;
+    case "beside":
+      return `translateX(-50%) translateX(${(side * (0.2 + 0.06 * Math.abs(jitter)) * stageW).toFixed(0)}px) scale(${stand(0.95)})`;
+    case "between":
+      return `translateX(-50%) scale(${stand(0.72)})`;
+    case "close": {
+      // Zoom on the face (about a fifth down the cut-out), a bit right of centre.
+      const s = 2.3;
+      const ty = 40 - 100 + 100 * PERSON_SHARE * (1 - 0.2) * s;
+      return `translateX(-50%) translateX(${(0.14 * stageW).toFixed(0)}px) translateY(${ty.toFixed(1)}vh) scale(${s})`;
+    }
+    case "top": {
+      // Small, in the upper part of the free space; the words start over their feet.
+      const tall = 0.5 * wordsH;
+      return `translateX(-50%) translateY(${(top + tall - H).toFixed(0)}px) scale(${(tall / (H * PERSON_SHARE)).toFixed(3)})`;
+    }
+    case "crowd":
+      return "translateX(-50%) translateY(-6vh) scale(0.6)";
+    case "floor": {
+      const tall = 0.6 * wordsH;
+      return `translateX(-50%) translateY(${(top + tall - H).toFixed(0)}px) scale(${(tall / (H * PERSON_SHARE)).toFixed(3)})`;
+    }
     default:
       return null;
   }
 }
 
-/** A crowd of copies of the artist at different depths: [dx vw, lift vh, scale], far ones first. */
+/** A crowd of copies of the artist at different depths: [dx % of the stage, lift vh, scale], far ones first. */
 const CROWD_PERSON: Array<[number, number, number]> = [
   [30, -22, 0.28],
   [-30, -20, 0.3],
@@ -381,14 +375,6 @@ const CROWD_PERSON_NEAR: Array<[number, number, number]> = [
   [-40, -1, 0.78],
   [40, 0, 0.84],
 ];
-/** A fanned stack of covers: [dx vw, scale, rotate deg]. */
-const STACK_COVER: Array<[number, number, number]> = [
-  [-32, 0.44, -20],
-  [32, 0.44, 20],
-  [-17, 0.52, -12],
-  [17, 0.52, 12],
-];
-
 interface Pose {
   x: number;
   y: number;
@@ -524,10 +510,14 @@ interface Shower {
   bits: Array<{ x: number; delay: number; size: number; spin: number; drift: number }>;
 }
 
-export function LyricPoster({ lines, getTime, getPulse, getBeatCount, songEnd, cover, artist, emojis = true, photo }: LyricPosterProps) {
+export function LyricPoster({ lines, getTime, getPulse, getBeatCount, songEnd, artist, emojis = true, photo, insets = NO_INSETS }: LyricPosterProps) {
   const { w: W, h: H } = useScreenSize();
-  const image = usePosterImage(artist, cover, photo);
-  const kind = image?.kind ?? "none";
+  const image = usePosterImage(artist, photo);
+  const hasPerson = !!image;
+  // The free space: the stage sits right of the song list, the words between clock and player bar.
+  const { top, bottom, left } = insets;
+  const stageW = left ? W * 0.98 - left : W;
+  const wordsH = Math.max(120, H - top - bottom);
   const [fontReady, setFontReady] = useState(() => (typeof document === "undefined" ? true : document.fonts.check("400 100px Anton")));
   useEffect(() => {
     if (fontReady) return;
@@ -538,8 +528,8 @@ export function LyricPoster({ lines, getTime, getPulse, getBeatCount, songEnd, c
     };
   }, [fontReady]);
 
-  const { words, scenes } = useMemo(() => buildScenes(lines, songEnd, kind), [lines, songEnd, kind]);
-  const sizes = useMemo(() => scenes.map((s) => rowSizes(s, words, W, H)), [scenes, words, W, H, fontReady]);
+  const { words, scenes } = useMemo(() => buildScenes(lines, songEnd, hasPerson), [lines, songEnd, hasPerson]);
+  const sizes = useMemo(() => scenes.map((s) => rowSizes(s, words, stageW, wordsH)), [scenes, words, stageW, wordsH, fontReady]);
 
   const [shown, setShown] = useState<{ cur: number; prev: number | null }>({ cur: REST, prev: null });
   const [showers, setShowers] = useState<Shower[]>([]);
@@ -620,10 +610,12 @@ export function LyricPoster({ lines, getTime, getPulse, getBeatCount, songEnd, c
       // Words of the scene appear as they're sung.
       if (m.cur >= 0) {
         const sc = scenes[m.cur];
+        const readyBy = (scenes[m.cur + 1]?.start ?? Infinity) - READ_S;
         for (let i = sc.first; i <= sc.last; i++) {
           const el = wordEls.current.get(i);
           if (!el) continue;
-          const on = i <= k;
+          // In fast lines the punchline would only flash: everything is up this long before the cut.
+          const on = i <= k || (t >= readyBy && t >= sc.start);
           if (on !== el.classList.contains("is-on")) el.classList.toggle("is-on", on);
         }
       }
@@ -647,7 +639,7 @@ export function LyricPoster({ lines, getTime, getPulse, getBeatCount, songEnd, c
       posed(m.cur, calm ? still() : now < m.curAt ? { ...still(), op: 0 } : enterPose(m.enter, qIn, W, H));
       if (m.prev !== null) posed(m.prev, exitPose(m.exit, (now - m.prevAt) / (m.exit === "fade" ? FADE_MS : EXIT_MS), W, H));
 
-      // The white flash of a cut.
+      // The flash of a cut.
       const flash = flashEl.current;
       if (flash) {
         const f = now - m.flashAt;
@@ -690,50 +682,29 @@ export function LyricPoster({ lines, getTime, getPulse, getBeatCount, songEnd, c
     return () => cancelAnimationFrame(raf);
   }, [words, scenes]);
 
-  const personH = H * 0.86;
-  const coverW = H * 0.62;
+  const personH = H * PERSON_SHARE;
 
   const renderPicture = (look: Look | "rest", jitter: number): ReactElement | null => {
     if (!image) return null;
-    const place = placeImage(look, image, W, H, jitter);
-    if (!place) return null;
-    const copies: ReactElement[] = [];
-    const near: ReactElement[] = [];
-    if (look === "crowd" && image.kind === "person") {
-      CROWD_PERSON.forEach(([dx, lift, s], j) =>
-        copies.push(
-          <img key={`f${j}`} className="poster__pic" src={image.src} alt="" style={{ height: `${personH * s}px`, transform: `translateX(-50%) translateX(${dx}vw) translateY(${lift}vh)` }} />,
-        ),
-      );
-      CROWD_PERSON_NEAR.forEach(([dx, lift, s], j) =>
-        near.push(
-          <img key={`n${j}`} className="poster__pic" src={image.src} alt="" style={{ height: `${personH * s}px`, transform: `translateX(-50%) translateX(${dx}vw) translateY(${lift}vh)` }} />,
-        ),
-      );
-    }
-    if (look === "stack" && image.kind === "cover") {
-      STACK_COVER.forEach(([dx, s, rot], j) =>
-        copies.push(
-          <img
-            key={`s${j}`}
-            className="poster__pic"
-            src={image.src}
-            alt=""
-            style={{ width: `${coverW}px`, transform: `translate(-50%, -50%) translateX(${dx}vw) translateY(14vh) scale(${s}) rotate(${rot}deg)` }}
-          />,
-        ),
-      );
-    }
+    const transform = placeImage(look, stageW, H, top, wordsH, jitter);
+    if (!transform) return null;
+    const crowd = (list: Array<[number, number, number]>, id: string) =>
+      look === "crowd"
+        ? list.map(([dx, lift, s], j) => (
+            <img
+              key={`${id}${j}`}
+              className="poster__pic"
+              src={image.src}
+              alt=""
+              style={{ height: `${personH * s}px`, transform: `translateX(-50%) translateX(${((dx / 100) * stageW).toFixed(0)}px) translateY(${lift}vh)` }}
+            />
+          ))
+        : null;
     return (
-      <div className={`poster__pics is-${image.kind}`}>
-        {copies}
-        <img
-          className={`poster__pic${place.dark ? " is-dark" : ""}`}
-          src={image.src}
-          alt=""
-          style={{ transform: place.t, ...(image.kind === "person" ? { height: `${personH}px` } : { width: `${coverW}px` }) }}
-        />
-        {near}
+      <div className="poster__pics">
+        {crowd(CROWD_PERSON, "f")}
+        <img className="poster__pic" src={image.src} alt="" style={{ transform, height: `${personH}px` }} />
+        {crowd(CROWD_PERSON_NEAR, "n")}
       </div>
     );
   };
@@ -753,14 +724,17 @@ export function LyricPoster({ lines, getTime, getPulse, getBeatCount, songEnd, c
     }
     const sc = scenes[idx];
     const sz = sizes[idx];
-    const place = blockPlace(sc.look, kind, sc.jitter);
+    const place = blockPlace(sc.look, sc.jitter);
+    // Keep the whole block inside the free space.
+    const blockH = sz.reduce((a, s) => a + s * 0.9, 0);
+    const half = Math.min(wordsH, blockH) / 2;
+    const y = top + Math.min(wordsH - half, Math.max(half, (place.y / 100) * wordsH));
     const front = place.front || !image;
-    const tone = sc.look === "close" ? (kind === "person" ? "ink-red" : "ink-white") : kind === "cover" && (sc.look === "print" || sc.look === "stack") ? "ink-stroke" : "ink";
     const last = sc.rows.length - 1;
     const block = (
       <div
-        className={`poster__block look-${sc.look} ${tone}`}
-        style={{ left: `${place.x}%`, top: `${place.y}%` }}
+        className={`poster__block look-${sc.look}`}
+        style={{ left: `${place.x}%`, top: `${y.toFixed(1)}px` }}
       >
         <div className={sc.look === "floor" ? "poster__floor" : "poster__flat"}>
           {sc.rows.map((row, r) => (
@@ -796,7 +770,7 @@ export function LyricPoster({ lines, getTime, getPulse, getBeatCount, songEnd, c
   return (
     <div className="poster" aria-hidden="true">
       <div className="poster__paper" />
-      <div className="poster__stage" ref={stageEl}>
+      <div className="poster__stage" ref={stageEl} style={{ left, width: stageW }}>
         {order.map((idx) => renderScene(idx))}
       </div>
       <div className="poster__showers">
@@ -821,6 +795,10 @@ export function LyricPoster({ lines, getTime, getPulse, getBeatCount, songEnd, c
         )}
       </div>
       <div className="poster__flash" ref={flashEl} />
+      {/* The page's own colour under the clock, the song list and the player bar. */}
+      {top > 0 && <div className="poster__shade is-top" style={{ height: top }} />}
+      {bottom > 0 && <div className="poster__shade is-bottom" style={{ height: bottom }} />}
+      {left > 0 && <div className="poster__shade is-left" style={{ width: left }} />}
     </div>
   );
 }

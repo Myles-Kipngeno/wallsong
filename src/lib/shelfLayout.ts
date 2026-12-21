@@ -11,6 +11,13 @@ export const SHELF = {
   barGap: 14,
 } as const;
 
+/** Space (px) the clock, the player bar and the song list take: Poster and Ribbon keep out of it. */
+export interface WordInsets {
+  top: number;
+  bottom: number;
+  left: number;
+}
+
 /** What the shelf takes off the bottom of the work area: 68 + 26 + 12 = 106 px. */
 export const SHELF_ZONE = SHELF.height + SHELF.gap + SHELF.clear;
 

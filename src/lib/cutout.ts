@@ -7,7 +7,7 @@
 // result is a transparent picture of the artist that text can sit behind.
 //
 // Anything that goes wrong (no WebGL, no person in the photo, a photo that is
-// all person) returns null, and the Poster style uses the song's cover instead.
+// all person) returns null, and the Poster style shows just the words.
 
 /** Where the MediaPipe files are served from (copied from node_modules/@mediapipe/selfie_segmentation). */
 const BASE = "/mediapipe/";

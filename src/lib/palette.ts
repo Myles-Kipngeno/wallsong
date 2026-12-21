@@ -48,6 +48,17 @@ export function colorToRgb(color: string): [number, number, number] | null {
   return null;
 }
 
+/**
+ * The colour the Poster style's page is a deep shade of: the album colour, except that yellows
+ * (muddy brown when dark) become a burnt orange.
+ */
+export function posterBase(color: string): string {
+  const rgb = colorToRgb(color);
+  if (!rgb) return color;
+  const [h, s, l] = rgbToHsl(rgb[0] * 255, rgb[1] * 255, rgb[2] * 255);
+  return h >= 28 && h <= 72 ? `hsl(16 ${Math.round(s * 100)}% ${Math.round(l * 100)}%)` : color;
+}
+
 /** Relative luminance (0 black .. 1 white) of a colour mixed `share` with another, as CSS color-mix does. */
 export function mixedLuminance(color: string, share: number, other: string): number {
   const a = colorToRgb(color) ?? [1, 0.24, 0.55];

@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import type { LyricStyle } from "../lib/settings";
+import type { CanvasStyle, LyricStyle } from "../lib/settings";
 import { currentLineIndex } from "../lib/lrc";
 import { wordsSung, type TimedLine } from "../lib/syllableTiming";
 import { iconGoesFirst, wordIcon, WORD_ICON_PATHS, type WordIconId } from "./wordIcons";
 import { beat, BeatTracker, WordStepper } from "../lib/beat";
 import { subscribeFrame } from "../lib/frame";
+import { holdLast, joinFast } from "../lib/wordGroups";
 import { emitLyricWord, type LyricWordOptions } from "../lib/lyricEvents";
 import { emojiFor } from "./emoji";
 import { MotionStage, isMotionStyle, type MotionMode, type MotionOptions } from "./transitions";
@@ -164,7 +165,7 @@ function Stretch({ lines, index, sung }: StyleProps) {
   return (
     <section className="ly ly-stretch" key={index}>
       {words.map((w, i) => (
-        <p key={`${sung}-${i}`} className="ly-stretch-word" data-now={i === words.length - 1 || undefined}>
+        <p key={sung - words.length + i} className="ly-stretch-word" data-now={i === words.length - 1 || undefined}>
           {[...clean(w.text)].map((ch, j) => (
             <span key={j} style={{ "--d": `${j * 90}ms` } as CSSProperties}>
               {ch}
@@ -429,7 +430,7 @@ function Roll({ lines, timeMs }: StyleProps) {
 // The globe (src/lyrics/globe), the book (src/lyrics/book), depth (src/lyrics/depth), stars
 // (src/lyrics/stars) and the line-by-line style, Stack (LyricRise, src/lyrics/rise), are drawn
 // by the wallpaper itself: they need the song, not these lines.
-type ClassicStyle = Exclude<LyricStyle, MotionMode | "globe" | "book" | "depth" | "stars" | "poster" | "stack">;
+type ClassicStyle = Exclude<LyricStyle, MotionMode | "globe" | "book" | "depth" | "stars" | "poster" | "ribbon" | CanvasStyle | "stack">;
 
 const STYLES: Record<ClassicStyle, (p: StyleProps) => React.ReactElement> = {
   drop: Drop,
@@ -454,7 +455,6 @@ const EMOJI_AT: Record<Exclude<ClassicStyle, "roll">, LyricWordOptions> = {
   sweep: { settleMs: 120, place: "side" },
   tube: {},
   lens: { settleMs: 120, place: "side" },
-  // Both words are rebuilt on every word, so there's no waiting for this one to settle.
   stretch: { place: "side" },
   chat: { follow: true },
   icons: { follow: true },
@@ -464,7 +464,7 @@ const DEFAULT_MOTION: MotionOptions = { size: 1, orbitLook: "flat", albumColours
 
 interface StageProps {
   lines: TimedLine[];
-  style: Exclude<LyricStyle, "globe" | "book" | "depth" | "stars" | "poster" | "stack">;
+  style: Exclude<LyricStyle, "globe" | "book" | "depth" | "stars" | "poster" | "ribbon" | CanvasStyle | "stack">;
   /** Song time for the lyrics (offset and reading lead already applied). */
   timeMs: () => number;
   className?: string;
@@ -476,7 +476,15 @@ interface StageProps {
   getBeatCount?: () => number;
 }
 
-export function LyricsStage({ motion = DEFAULT_MOTION, ...props }: StageProps) {
+/** One big word at a time: fast words are shown joined up. Lines that build up and clear: the last word is held. */
+const ONE_WORD: ReadonlySet<LyricStyle> = new Set<LyricStyle>(["roll", "sweep", "lens", "stretch"]);
+const BUILDS_UP: ReadonlySet<LyricStyle> = new Set<LyricStyle>(["drop", "tube", "icons"]);
+const MAX_JOINED_CHARS = 14;
+
+export function LyricsStage({ motion = DEFAULT_MOTION, ...rest }: StageProps) {
+  const { lines, style } = rest;
+  const readable = useMemo(() => (ONE_WORD.has(style) ? joinFast(lines, MAX_JOINED_CHARS) : BUILDS_UP.has(style) ? holdLast(lines) : lines), [lines, style]);
+  const props = { ...rest, lines: readable };
   if (isMotionStyle(props.style)) {
     return (
       <div className={`lyrics-stage ${props.className ?? ""}`}>

@@ -621,9 +621,9 @@ p.empty { margin: 0; padding: 4vh 2vh; text-align: center; color: var(--muted); 
 .tp-globe-frame { position: absolute; left: 0; top: 0; transform-origin: 0 0; pointer-events: none; line-height: normal; }
 /* Book: a scrap of the printed page, one lyric in bold with the marker on it. */
 .tp-book { background: #eceef2; }
-.tp-poster { background: radial-gradient(120% 90% at 50% 45%, #fbfaf7 0%, #f2f0eb 60%, #e4e1da 100%); }
-.tp-poster b { display: flex; flex-direction: column; align-items: center; font-family: Anton, sans-serif; font-weight: 400; font-size: 2em; line-height: 0.9; color: #0e0e0e; }
-.tp-poster b small { font-size: 0.42em; line-height: 1; }
+.tp-poster { background: radial-gradient(120% 90% at 50% 45%, rgba(255, 255, 255, 0.09), transparent 45%, rgba(0, 0, 0, 0.42)) oklch(from var(--c1) 0.4 min(c, 0.135) h); }
+.tp-poster b { display: flex; flex-direction: column; align-items: center; font-family: Anton, sans-serif; font-weight: 400; font-size: 2em; line-height: 0.9; color: oklch(from var(--c1) 0.87 min(c, 0.13) h); }
+.tp-poster b small { color: #fffaf2; font-size: 0.42em; line-height: 1; }
 .tp-book-page { padding: 0 6%; font-family: Georgia, serif; font-size: 0.62em; line-height: 1.35; text-align: justify; color: rgba(70, 72, 80, 0.78); }
 .tp-book .tp-book-page b { display: inline; font-family: Inter, sans-serif; font-weight: 700; color: #15151b; }
 .tp-book mark { padding: 0 0.1em; border-radius: 0.15em; background: #ffa6c9; color: inherit; }
@@ -646,6 +646,42 @@ p.empty { margin: 0; padding: 4vh 2vh; text-align: center; color: var(--muted); 
 .tp-stars circle.ring { fill: none; stroke: #fff; stroke-width: 0.45; }
 .tp-stars text { fill: rgba(255, 255, 255, 0.9); font-family: Inter, sans-serif; font-weight: 700; font-size: 3.4px; text-anchor: middle; dominant-baseline: middle; }
 .tp-stars text.now { fill: #fff; font-weight: 800; font-size: 7.5px; }
+.tp-ribbon svg { width: 100%; height: 100%; overflow: hidden; }
+.tp-ribbon .front { fill: color-mix(in srgb, var(--c1) 72%, #120818); stroke: rgba(255, 255, 255, 0.35); stroke-width: 0.5; }
+.tp-ribbon .back { fill: color-mix(in srgb, var(--c1) 38%, #120818); }
+.tp-ribbon text { fill: rgba(255, 255, 255, 0.55); font-family: Nunito, sans-serif; font-weight: 800; font-size: 9px; text-anchor: middle; }
+.tp-ribbon tspan { fill: #fff; }
+.tp:is(.tp-arena, .tp-thunder, .tp-woofer, .tp-shatter, .tp-skyline, .tp-vinyl, .tp-swarm, .tp-neon) svg { width: 100%; height: 100%; overflow: hidden; }
+.tp:is(.tp-arena, .tp-thunder, .tp-woofer, .tp-shatter, .tp-skyline, .tp-vinyl, .tp-swarm, .tp-neon) text { text-anchor: middle; fill: #fff; }
+.tp-arena .beam { stroke: color-mix(in srgb, var(--c1) 70%, white); stroke-width: 0.8; opacity: 0.6; }
+.tp-arena rect { fill: #0b0b14; stroke: #3a3a48; stroke-width: 1.4; }
+.tp-arena text { font: 800 20px "Barlow Condensed", sans-serif; }
+.tp-arena .crowd { fill: #0a0a10; stroke: color-mix(in srgb, var(--c1) 50%, transparent); stroke-width: 0.5; }
+.tp-thunder text { font: 400 21px "Archivo Black", sans-serif; fill: color-mix(in srgb, var(--c1) 35%, white) !important; filter: drop-shadow(0 0 3px var(--c1)); }
+.tp-thunder .cloud { fill: #34374a; }
+.tp-thunder .bolt { fill: none; stroke: #fff; stroke-width: 1.3; filter: drop-shadow(0 0 2px var(--c1)); }
+.tp-woofer .ring { fill: #2b2b33; stroke: #55555f; stroke-width: 0.6; }
+.tp-woofer .cone { fill: #101014; stroke: var(--c1); stroke-width: 0.8; }
+.tp-woofer text { font: 400 21px "Archivo Black", sans-serif; stroke: #08080c; stroke-width: 2.4px; paint-order: stroke; }
+.tp-shatter text { font: 400 36px Anton, sans-serif; fill: color-mix(in srgb, var(--c1) 70%, white) !important; }
+.tp-shatter path { fill: none; stroke: #15151d; stroke-width: 1.8; }
+.tp-skyline rect { fill: #23243a; }
+.tp-skyline path { stroke: rgba(255, 255, 255, 0.18); stroke-width: 2; stroke-dasharray: 2 2; }
+.tp-skyline text { font: 400 14px "Archivo Black", sans-serif; opacity: 0.45; }
+.tp-skyline .on rect { fill: color-mix(in srgb, var(--c1) 45%, #0a0a14); }
+.tp-skyline .on path { stroke: color-mix(in srgb, var(--c1) 40%, white); }
+.tp-skyline .on text { opacity: 1; }
+.tp-vinyl circle { fill: #0c0c0f; stroke: rgba(255, 255, 255, 0.16); stroke-width: 0.6; }
+.tp-vinyl .label { fill: var(--c1); }
+.tp-vinyl .line { fill: none; }
+.tp-vinyl text { font: 800 12px "Barlow Condensed", sans-serif; }
+.tp-vinyl tspan { fill: color-mix(in srgb, var(--c1) 65%, white); }
+.tp-swarm text { font: 400 32px Anton, sans-serif; fill: color-mix(in srgb, var(--c1) 60%, transparent) !important; }
+.tp-swarm rect { fill: #fff; }
+.tp-swarm rect.c1 { fill: color-mix(in srgb, var(--c1) 70%, white); }
+.tp-neon path { stroke: #888; stroke-width: 1; }
+.tp-neon rect { fill: #0b0a12; stroke: color-mix(in srgb, var(--c1) 55%, black); stroke-width: 1; }
+.tp-neon text { font: 800 17px Nunito, sans-serif; fill: none !important; stroke: color-mix(in srgb, var(--c1) 55%, white); stroke-width: 0.8; filter: drop-shadow(0 0 2px var(--c1)); }
 .tp-chat { align-items: stretch; gap: 4px; padding: 0 10%; }
 .tp-chat i { font-style: normal; font-size: 0.7em; padding: 3px 7px; border-radius: 9px; background: #44444f; align-self: flex-start; }
 .tp-chat i.b2 { background: #ff6a3d; align-self: flex-end; }

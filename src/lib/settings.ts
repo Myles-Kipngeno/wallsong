@@ -23,10 +23,24 @@ export const LYRIC_STYLES = [
   { id: "depth", label: "Depth", hint: "Fly through the words, one at a time" },
   { id: "globe", label: "Globe", hint: "The song wrapped round a glass ball that turns word by word" },
   { id: "book", label: "Book", hint: "Lyrics printed in a page of a novel, highlighted as they're sung" },
-  { id: "poster", label: "Poster", hint: "A kinetic lyric video around the artist, on a white page" },
+  { id: "poster", label: "Poster", hint: "A kinetic lyric video around the artist, on the album's colour" },
+  { id: "ribbon", label: "Ribbon", hint: "The words ride a satin ribbon that ripples with the beat" },
+  { id: "arena", label: "Arena", hint: "A live show: giant LED screen, lasers and a crowd jumping to the beat" },
+  { id: "thunder", label: "Thunder", hint: "Lightning strikes each word as it's sung" },
+  { id: "woofer", label: "Woofer", hint: "A giant speaker punches the words out at you. Made for heavy bass" },
+  { id: "shatter", label: "Shatter", hint: "Kicks crack each word until it bursts into pieces" },
+  { id: "skyline", label: "Skyline", hint: "Rooftop letters on a city that bounces like an equaliser" },
+  { id: "vinyl", label: "Vinyl", hint: "Lyrics in a record's groove, scratched by the kicks" },
+  { id: "swarm", label: "Swarm", hint: "Thousands of sparks rush together into every word" },
+  { id: "neon", label: "Neon", hint: "A hanging sign that flickers on word by word" },
 ] as const;
 
 export type LyricStyle = (typeof LYRIC_STYLES)[number]["id"];
+
+/** The styles drawn by the shared canvas engine (src/lyrics/canvas). */
+export const CANVAS_STYLES = ["arena", "thunder", "woofer", "shatter", "skyline", "vinyl", "swarm", "neon"] as const;
+export type CanvasStyle = (typeof CANVAS_STYLES)[number];
+export const isCanvasStyle = (style: LyricStyle): style is CanvasStyle => (CANVAS_STYLES as readonly string[]).includes(style);
 
 /** What's behind the lyrics when there's no music video. */
 export const BACKGROUNDS = [

@@ -183,6 +183,19 @@ html, body, #root {
   background: radial-gradient(closest-side, #eceef2 58%, rgba(236, 238, 242, 0));
 }
 
+/* Poster style (.stage.poster-page): the page is a deep shade of the album colour, so the clock
+   goes nearly white, and the controls' glass sits on solid page colour that hides the words. */
+.stage.poster-page {
+  --poster-page: oklch(from var(--poster-base, var(--c1)) 0.4 min(c, 0.135) h);
+  --poster-deep: oklch(from var(--poster-base, var(--c1)) 0.25 min(c, 0.09) h);
+  --ink-soft: rgba(255, 255, 255, 0.82);
+}
+.stage.poster-page .clock-time {
+  color: color-mix(in srgb, var(--c1) 22%, white);
+  opacity: 0.94;
+}
+.stage.poster-page .glass-patches i { background-color: var(--poster-deep); }
+
 /* ---------- Lyrics ---------- */
 
 .lyrics {

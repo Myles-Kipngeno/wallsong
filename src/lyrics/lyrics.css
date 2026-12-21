@@ -105,11 +105,11 @@
   background-clip: text;
   -webkit-text-fill-color: transparent;
   filter: drop-shadow(0 0 calc(8px + var(--level) * 22px) color-mix(in srgb, var(--ly-hi) 60%, transparent));
-  animation: sweep-in 320ms cubic-bezier(0.2, 0.9, 0.2, 1) both;
+  animation: sweep-in 200ms cubic-bezier(0.2, 0.9, 0.2, 1) both;
 }
 
 @keyframes sweep-in {
-  from { clip-path: inset(0 100% 0 0); transform: translateX(-4vw) skewX(-12deg); }
+  from { clip-path: inset(0 55% 0 0); transform: translateX(-4vw) skewX(-12deg); }
   to { clip-path: inset(0 0 0 0); transform: none; }
 }
 
@@ -193,8 +193,8 @@
   font-size: calc(9vh * var(--ly-size, 1));
   text-transform: lowercase;
   color: var(--ly-text);
-  text-shadow: 0 0 calc(10px + var(--level) * 20px) color-mix(in srgb, var(--ly-hi) 60%, transparent);
-  animation: lens-in 360ms ease-out both;
+  text-shadow: 0 2px 4px rgb(0 0 0 / 0.75), 0 0 calc(10px + var(--level) * 20px) color-mix(in srgb, var(--ly-hi) 60%, transparent);
+  animation: lens-in 190ms ease-out both;
 }
 
 .ly-lens-word span {
@@ -204,7 +204,7 @@
 }
 
 @keyframes lens-in {
-  from { transform: scale(0.4); filter: blur(10px); opacity: 0; }
+  from { transform: scale(0.6); filter: blur(5px); opacity: 0.35; }
   to { transform: none; filter: none; opacity: 1; }
 }
 
@@ -222,7 +222,9 @@
   margin: 0;
   font-family: Anton, var(--ly-font);
   font-size: calc(10vh * var(--ly-size, 1));
-  line-height: 1.6;
+  line-height: 1.95;
+  /* One glow for the whole word: a glow per letter is slow. */
+  filter: drop-shadow(0 0 calc(6px + var(--level) * 18px) var(--ly-hi));
   text-transform: uppercase;
   color: var(--ly-text);
 }
@@ -235,13 +237,12 @@
   background: linear-gradient(180deg, var(--ly-text), var(--ly-hi));
   -webkit-background-clip: text;
   background-clip: text;
-  filter: drop-shadow(0 0 calc(6px + var(--level) * 18px) var(--ly-hi));
-  animation: stretch-in 600ms cubic-bezier(0.2, 0.9, 0.2, 1) both, stretch-wobble 2.6s ease-in-out infinite alternate;
+  animation: stretch-in 320ms cubic-bezier(0.2, 0.9, 0.2, 1) both, stretch-wobble 2.6s ease-in-out infinite alternate;
   animation-delay: 0ms, var(--d);
 }
 
 @keyframes stretch-in {
-  from { transform: scaleY(0.2) scaleX(1.6); opacity: 0; }
+  from { transform: scaleY(0.5) scaleX(1.3); opacity: 0.35; }
   to { transform: scaleY(2.1) scaleX(0.82); opacity: 1; }
 }
 

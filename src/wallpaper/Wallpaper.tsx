@@ -4,9 +4,9 @@ import { call, on, send } from "../lib/bus";
 import { beat } from "../lib/beat";
 import { setFramePaused, subscribeFrame } from "../lib/frame";
 import { currentLineIndex, parseLrc, stripWordStamps } from "../lib/lrc";
-import { usePalette } from "../lib/palette";
+import { posterBase, usePalette } from "../lib/palette";
 import { LYRIC_FONTS, fontById } from "../lib/fonts";
-import { BACKGROUNDS, LYRIC_STYLES, lyricStyleToggle, saveSettings, useSettings, type Background, type DisplayRole, type LyricStyle, type Settings } from "../lib/settings";
+import { BACKGROUNDS, isCanvasStyle, LYRIC_STYLES, lyricStyleToggle, saveSettings, useSettings, type Background, type DisplayRole, type LyricStyle, type Settings } from "../lib/settings";
 import { useSongArt } from "../lib/songArt";
 import { timeWords, type TimedLine } from "../lib/syllableTiming";
 import type { LyricLine, LyricLineNow, Lyrics, NowTrack, Position, TrackInfo, WsCmd, WsState } from "../lib/types";
@@ -17,6 +17,8 @@ import { Shine } from "../components/Shine";
 import { LyricsStage } from "../lyrics/LyricsStage";
 import { GlobeStage } from "../lyrics/globe/GlobeStage";
 import { BookStage } from "../lyrics/book/BookStage";
+import { CanvasLyrics } from "../lyrics/canvas/CanvasLyrics";
+import { RibbonStage } from "../lyrics/ribbon/RibbonStage";
 import { DepthStage, useCovered } from "../lyrics/depth/DepthStage";
 import { StarsStage } from "../lyrics/stars/StarsStage";
 import { PosterStage } from "../lyrics/poster/PosterStage";
@@ -24,7 +26,7 @@ import { RiseStage } from "../lyrics/rise/RiseStage";
 import { LyricEmojis } from "../components/LyricEmojis";
 import { DEBUG_CLEAN, LYRICS_DEBUG, LyricsDebug, type MotionOptions } from "../lyrics/transitions";
 import { setDesktopDebug } from "../lib/desktopDebug";
-import { contentHeight } from "../lib/shelfLayout";
+import { contentHeight, type WordInsets } from "../lib/shelfLayout";
 import { GlassPatches } from "../lib/glass";
 import { useCleanView, useFadeGate } from "../lib/cleanView";
 import { useCurtain } from "../lib/lifecycle";
@@ -178,6 +180,7 @@ function Scene({
     "--c1": c1,
     "--c2": c2,
     "--c3": c3,
+    "--poster-base": posterBase(c1),
     "--ly-font": font.family,
     "--ly-weight": font.weight,
     "--ly-size": ly.size,
@@ -196,9 +199,16 @@ function Scene({
   // (.stage.paper). Over a music video the page goes clear, so the video shows through.
   const book = withWords && ly.visible && !LYRICS_DEBUG && !DEBUG_CLEAN && lyricStyle === "book";
   const paper = book && !withVideo;
-  // Poster style: draws its own white page (and its own emoji showers) while it has a song's
+  // Poster style: draws its own page in a deep album colour (and its own emoji showers) while it has a song's
   // synced lyrics to show, so the background and the emoji layer step aside.
   const poster = withWords && ly.visible && !LYRICS_DEBUG && lyricStyle === "poster" && lyrics.kind === "synced" && !!track;
+  // Poster's and Ribbon's words stay clear of what's on screen: the clock, the song list, the player bar or Dock.
+  const contentH = contentHeight(settings);
+  const wordsTop = settings.clock.visible && !cleanView ? Math.round(contentH * Math.min(0.42, 0.11 + 0.2 * settings.clock.size)) : Math.round(contentH * 0.05);
+  const wordsFloor = !glass || cleanView ? contentH * 0.95 : settings.controls.bottom === "dock" ? Math.min(contentH, window.innerHeight) * 0.76 : contentH * 0.83;
+  const wordsBottom = Math.max(0, Math.round(window.innerHeight - wordsFloor));
+  const wordsLeft = glass && !cleanView && !settings.controls.listCollapsed ? Math.round(window.innerWidth * 0.32) : 0;
+  const wordInsets = useMemo<WordInsets>(() => ({ top: wordsTop, bottom: wordsBottom, left: wordsLeft }), [wordsTop, wordsBottom, wordsLeft]);
   usePaperAnnounce(paper, glass);
   // A hidden player still streams and decodes its video: shrink it so YouTube drops to its smallest version.
   useEffect(() => {
@@ -218,7 +228,7 @@ function Scene({
   const extras = useFadeGate(cleanView);
 
   return (
-    <main className={`stage${paper ? " paper" : ""}${extras.faded ? " clean-view" : ""}`} style={clean ? { ...style, background: "#000" } : style}>
+    <main className={`stage${paper ? " paper" : ""}${poster ? " poster-page" : ""}${extras.faded ? " clean-view" : ""}`} style={clean ? { ...style, background: "#000" } : style}>
       {/* The base layer, always drawn under the video: the blurred album art, or black (Blur), or
           light streaks over the cover or a dark glow (Shine). Not under Book's paper page, which
           covers it. Shine adds no streaks while they can't be seen (covered, or under a video). */}
@@ -250,7 +260,38 @@ function Scene({
       )}
       {/* Poster style: a kinetic lyric video around the artist, fed like Depth. */}
       {poster && lyrics.kind === "synced" && (
-        <PosterStage lines={lyrics.raw} track={track} timeMs={timeMs} cover={songArt.art ?? undefined} emojis={ly.emojis} />
+        <PosterStage lines={lyrics.raw} track={track} timeMs={timeMs} insets={wordInsets} emojis={ly.emojis} />
+      )}
+      {/* Ribbon style: the words ride a satin ribbon; big and centred, or slim and low over a video. */}
+      {withWords && ly.visible && !LYRICS_DEBUG && lyricStyle === "ribbon" && lyrics.kind === "synced" && (
+        <RibbonStage
+          lines={lyrics.raw}
+          track={track}
+          timeMs={timeMs}
+          colors={palette}
+          onVideo={withVideo}
+          playing={playing}
+          insets={wordInsets}
+          fontFamily={font.family}
+          fontWeight={font.weight}
+          size={ly.size}
+        />
+      )}
+      {/* Arena, Thunder, Woofer, Shatter, Skyline, Vinyl, Swarm and Neon: one engine, eight pictures. */}
+      {withWords && ly.visible && !LYRICS_DEBUG && isCanvasStyle(lyricStyle) && lyrics.kind === "synced" && (
+        <CanvasLyrics
+          style={lyricStyle}
+          lines={lyrics.raw}
+          track={track}
+          timeMs={timeMs}
+          colors={palette}
+          onVideo={withVideo}
+          playing={playing}
+          insets={wordInsets}
+          fontFamily={font.family}
+          fontWeight={font.weight}
+          size={ly.size}
+        />
       )}
       {withWords && settings.clock.visible && !clean && extras.mounted && <Clock settings={settings.clock} />}
       {withWords && ly.visible && LYRICS_DEBUG && (
@@ -260,7 +301,7 @@ function Scene({
         <>
           {/* The line-by-line style (Stack): lines rising in a wave, the current one filling word by word. */}
           {lyrics.kind === "synced" && lyricStyle === "stack" && <RiseStage lines={lyrics.raw} track={track} timeMs={timeMs} />}
-          {lyrics.kind === "synced" && lyricStyle !== "globe" && lyricStyle !== "book" && lyricStyle !== "depth" && lyricStyle !== "stars" && lyricStyle !== "poster" && lyricStyle !== "stack" && (
+          {lyrics.kind === "synced" && lyricStyle !== "globe" && lyricStyle !== "book" && lyricStyle !== "depth" && lyricStyle !== "stars" && lyricStyle !== "poster" && lyricStyle !== "ribbon" && !isCanvasStyle(lyricStyle) && lyricStyle !== "stack" && (
             <LyricsStage lines={lyrics.lines} style={lyricStyle} timeMs={timeMs} motion={motion} getPulse={bassLevel} getBeatCount={kickCount} />
           )}
           {lyrics.kind === "instrumental" && <p className="lyrics-note">♪</p>}
@@ -273,7 +314,7 @@ function Scene({
       )}
       {settings.glow.visible && !clean && !paper && extras.mounted && <GlowCanvas settings={settings.glow} palette={palette} playing={playing} />}
       {audioError && extras.mounted && <p className="status">Glow can't hear the music: {audioError}</p>}
-      {glass && !clean && extras.mounted && <GlassPatches artwork={songArt.art ?? null} />}
+      {glass && !clean && extras.mounted && <GlassPatches artwork={poster ? null : (songArt.art ?? null)} />}
     </main>
   );
 }

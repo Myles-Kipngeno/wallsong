@@ -6,15 +6,12 @@ import { cutOutPerson, type Cutout } from "./cutout";
 //
 // 1. The artist: their photo from Deezer (Rust command lookup_artist_photo),
 //    with the person cut out on this PC, so the lyrics can sit behind them.
-// 2. If there's no photo, or no person could be cut out of it: the song's cover.
-// 3. Neither: just the words.
+// 2. If there's no photo, or no person could be cut out of it: just the words.
+//    The song's cover is never shown; it only gives the page its colour.
 //
 // Cut-outs are kept for the session, by artist, so going back to an artist is instant.
 
-export type PosterImageKind = "person" | "cover";
-
 export interface PosterImage {
-  kind: PosterImageKind;
   src: string;
   /** Width / height. */
   aspect: number;
@@ -42,10 +39,9 @@ function remember(key: string, cut: Cutout | null) {
 
 /**
  * @param artist The artist as the player reports it.
- * @param cover  The song's cover (data URL or URL), if any.
  * @param photo  For previews: a photo to cut out instead of looking the artist up.
  */
-export function usePosterImage(artist?: string, cover?: string, photo?: string): PosterImage | null {
+export function usePosterImage(artist?: string, photo?: string): PosterImage | null {
   const key = photo ? `photo:${photo.slice(0, 64)}` : keyOf(artist);
   const [person, setPerson] = useState<Cutout | null>(() => people.get(key) ?? null);
 
@@ -72,7 +68,5 @@ export function usePosterImage(artist?: string, cover?: string, photo?: string):
     };
   }, [key, artist, photo]);
 
-  if (person) return { kind: "person", src: person.src, aspect: person.width / person.height };
-  if (cover) return { kind: "cover", src: cover, aspect: 1 };
-  return null;
+  return person ? { src: person.src, aspect: person.width / person.height } : null;
 }
