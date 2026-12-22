@@ -139,8 +139,16 @@ function useHitRegions(): () => void {
     observeHits();
 
     const mo = new MutationObserver((records) => {
-      // The progress line restyles itself many times a second and never moves anything.
-      if (records.every((r) => r.type === "attributes" && r.attributeName === "style" && (r.target as Element).closest?.(".vu-progress"))) return;
+      // Progress and slider fills restyle themselves many times a second and never move hit boxes.
+      if (
+        records.every(
+          (r) =>
+            r.type === "attributes" &&
+            r.attributeName === "style" &&
+            ((r.target as Element).closest?.(".vu-progress") || (r.target as Element).tagName === "INPUT"),
+        )
+      )
+        return;
       if (records.some((r) => r.type === "childList" || r.attributeName === "data-hit")) {
         observeHits();
       }
@@ -936,7 +944,7 @@ export default function Overlay() {
 const PILL_REST_MS = 600;
 /** ...and hides this long after it leaves. */
 const PILL_LINGER_MS = 2000;
-const PILL_POLL_MS = 150;
+const PILL_POLL_MS = 250;
 
 /**
  * "Show controls", at the bottom centre while clean view is on: it appears when the mouse rests

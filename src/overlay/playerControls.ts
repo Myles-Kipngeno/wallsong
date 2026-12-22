@@ -174,7 +174,7 @@ interface AppVolume {
 }
 
 /** How often another app's volume is read back while a control shows it (it can change in Windows' mixer too). */
-const VOLUME_REFRESH_MS = 1000;
+const VOLUME_REFRESH_MS = 2500;
 /** Mouse wheel over a volume control: this much a notch. */
 const WHEEL_STEP = 5;
 /** While dragging, at most one change to Windows per this many ms (the last one always goes). */

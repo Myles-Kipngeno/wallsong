@@ -7,6 +7,9 @@
 //! several). An app with no audio session we can match falls back to the system volume,
 //! and says so.
 
+use std::collections::HashMap;
+use std::sync::Mutex;
+
 use serde::Serialize;
 use windows::core::{Interface, PWSTR};
 use windows::Win32::Foundation::CloseHandle;
@@ -48,24 +51,43 @@ fn exes_for(source: &str) -> Vec<&'static str> {
     known.iter().filter(|(k, _)| s.contains(k)).flat_map(|(_, exes)| exes.iter().copied()).collect()
 }
 
+static PID_EXE_CACHE: Mutex<Option<HashMap<u32, String>>> = Mutex::new(None);
+
 /// Lower-case exe name of a process ("brave"), or None if Windows won't say.
 fn process_exe(pid: u32) -> Option<String> {
     if pid == 0 {
         return None;
     }
-    unsafe {
-        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+    if let Ok(guard) = PID_EXE_CACHE.lock() {
+        if let Some(cached) = guard.as_ref().and_then(|m| m.get(&pid)) {
+            return if cached.is_empty() { None } else { Some(cached.clone()) };
+        }
+    }
+    let resolved = unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok();
+        let Some(handle) = handle else {
+            return None;
+        };
         let mut buf = [0u16; 520];
         let mut len = buf.len() as u32;
         let ok = QueryFullProcessImageNameW(handle, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len).is_ok();
         let _ = CloseHandle(handle);
-        if !ok {
-            return None;
+        if ok {
+            let path = String::from_utf16_lossy(&buf[..len as usize]);
+            let file = path.rsplit(['\\', '/']).next().unwrap_or(&path).to_lowercase();
+            Some(file.trim_end_matches(".exe").to_string())
+        } else {
+            None
         }
-        let path = String::from_utf16_lossy(&buf[..len as usize]);
-        let file = path.rsplit(['\\', '/']).next().unwrap_or(&path).to_lowercase();
-        Some(file.trim_end_matches(".exe").to_string())
+    };
+    if let Ok(mut guard) = PID_EXE_CACHE.lock() {
+        let map = guard.get_or_insert_with(HashMap::new);
+        if map.len() >= 128 {
+            map.clear();
+        }
+        map.insert(pid, resolved.clone().unwrap_or_default());
     }
+    resolved
 }
 
 /// Every audio output's sessions belonging to these exes (the browser may play on any device).

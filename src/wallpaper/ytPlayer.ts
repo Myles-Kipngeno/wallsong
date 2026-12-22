@@ -129,8 +129,7 @@ export class YtPlayer {
             },
             events: {
               onReady: () => {
-                if (this.muted) deck.player.mute();
-                else deck.player.setVolume(this.volume);
+                this.applyAudioState(deck.player);
                 this.hideCaptions(deck.player);
                 resolve();
               },
@@ -168,11 +167,20 @@ export class YtPlayer {
     this.lastRaw = -1; // resync after seeks, pauses and new videos
     const deck = this.decks[index];
     if (state === "playing" && deck) {
+      this.applyAudioState(deck.player);
       this.hideCaptions(deck.player);
       if (!deck.painted) {
         deck.painted = true;
-        // Playing, plus one frame so the video has painted before it's shown.
-        requestAnimationFrame(() => this.reveal(index));
+        // Playing, plus one frame so the video has painted before it's shown (with a fallback
+        // timer in case rAF is throttled while the wallpaper is covered).
+        let revealed = false;
+        const done = () => {
+          if (revealed) return;
+          revealed = true;
+          this.reveal(index);
+        };
+        requestAnimationFrame(done);
+        window.setTimeout(done, 50);
       }
     }
     this.events.onState(state);
@@ -192,7 +200,7 @@ export class YtPlayer {
     desktopLog(`player ${index} shown (crossfade ${CROSSFADE_MS} ms)`);
     this.fadeTimer = window.setTimeout(() => {
       const prev = old >= 0 ? this.decks[old] : null;
-      if (!prev || old === this.shown) return;
+      if (!prev || old === this.shown || old === this.active) return;
       prev.el.style.opacity = "0";
       try {
         prev.player?.stopVideo();
@@ -216,8 +224,25 @@ export class YtPlayer {
     }
   }
 
+  /** Ensures YouTube's player mute/unmute state matches `this.muted` and `this.volume`. */
+  private applyAudioState(player: any): void {
+    if (!player) return;
+    try {
+      if (this.muted || this.volume <= 0) {
+        player.mute?.();
+        if (!this.muted) player.setVolume?.(0);
+      } else {
+        if (player.isMuted?.()) player.unMute?.();
+        player.setVolume?.(this.volume);
+      }
+    } catch {
+      /* player not ready yet */
+    }
+  }
+
   async load(videoId: string, startSeconds = 0): Promise<void> {
     const seq = ++this.loadSeq;
+    window.clearTimeout(this.fadeTimer);
     // The deck on screen keeps its (paused) last frame; the new video goes into the other one.
     // If the other one is still loading an earlier video that never played, it's reused.
     const target = this.shown >= 0 && this.active === this.shown ? 1 - this.shown : this.active;
@@ -235,12 +260,13 @@ export class YtPlayer {
     this.playing = false;
     deck.painted = false;
     if (target !== this.shown) deck.el.style.opacity = "0";
-    if (!this.muted) deck.player.setVolume(this.volume);
+    this.applyAudioState(deck.player);
     desktopLog(`player ${target} load ${videoId}`);
     deck.player.loadVideoById({ videoId, startSeconds });
   }
 
   play(): void {
+    this.applyAudioState(this.player);
     this.player?.playVideo();
   }
 
@@ -249,6 +275,7 @@ export class YtPlayer {
   }
 
   stop(): void {
+    window.clearTimeout(this.fadeTimer);
     for (const d of this.decks) d?.player?.stopVideo?.();
   }
 
@@ -259,7 +286,7 @@ export class YtPlayer {
 
   setVolume(value: number): void {
     this.volume = Math.max(0, Math.min(100, Math.round(value)));
-    if (!this.muted) this.player?.setVolume(this.volume);
+    this.applyAudioState(this.player);
   }
 
   isPlaying(): boolean {
