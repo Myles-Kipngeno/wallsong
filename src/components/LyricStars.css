@@ -1,0 +1,29 @@
+/* The Stars lyric style: the lyrics draw a constellation. */
+.lyric-stars {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+}
+
+.lyric-stars__sky {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+/* Invisible copy of the word being sung, where it's drawn, so the emoji layer knows where to pop. */
+.lyric-stars__anchor {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform: translate(-50%, -50%);
+  font-family: Inter, system-ui, sans-serif;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+  color: transparent;
+}

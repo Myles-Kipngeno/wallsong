@@ -1,0 +1,9 @@
+/* The Ribbon lyric style: one canvas, plus an unseen marker on the sung word for the emoji layer. */
+.ribbon {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.ribbon canvas { position: absolute; left: 0; display: block; }
+.ribbon__word { position: absolute; left: 0; top: 0; visibility: hidden; }

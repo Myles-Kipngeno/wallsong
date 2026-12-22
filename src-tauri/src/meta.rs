@@ -27,6 +27,8 @@ pub struct Position {
     pub playing: bool,
     /// Unix time in ms at which `position_ms` was true. The UI extrapolates from it.
     pub sampled_at_ms: u64,
+    /// The app lets Wallsong move its position (Windows' media session, or Spotify when connected).
+    pub can_seek: bool,
 }
 
 pub fn track_key(title: &str, artist: &str, album: &str) -> String {

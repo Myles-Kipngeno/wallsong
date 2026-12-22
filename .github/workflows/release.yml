@@ -1,0 +1,142 @@
+name: Release
+
+# Every push to main (a merged pull request counts) builds and publishes a new
+# release, and installed copies pick it up on their next update check (every 30
+# seconds). The version is the one in tauri.conf.json if no release has it yet;
+# otherwise the next patch number after the newest release, so nobody has to bump
+# it by hand. Pushing a tag like v1.2.0 releases exactly that version.
+#
+# The tests (verify) and the installer build (release) run side by side, which saves
+# about 5 minutes. The build is uploaded as a draft, which installed copies can't
+# see (the updater reads releases/latest). "publish" makes it public only once the
+# tests have passed; if they fail, "discard" deletes the draft instead.
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+    paths-ignore:
+      - "**/*.md"
+      - "LICENSE"
+      - ".gitignore"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+# One release at a time, so two quick pushes can't pick the same version. A push
+# that arrives while a release is building waits; if several wait, only the newest
+# is built.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  check-release:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.ver.outputs.tag }}
+      version: ${{ steps.ver.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: ver
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          CONF=$(node -e "console.log(JSON.parse(require('fs').readFileSync('src-tauri/tauri.conf.json','utf8')).version)")
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          else
+            # Newest version released so far (drafts too, so a half-finished run's
+            # number isn't reused).
+            LATEST=$(gh release list --repo "${GITHUB_REPOSITORY}" --limit 200 --json tagName --jq '.[].tagName' \
+              | { grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' || true; } | sed 's/^v//' | sort -V | tail -n1)
+            NEWEST=$(printf '%s\n%s\n' "${CONF}" "${LATEST}" | sort -V | tail -n1)
+            if [[ -z "${LATEST}" ]]; then
+              VERSION="${CONF}"
+            elif [[ "${CONF}" != "${LATEST}" && "${NEWEST}" == "${CONF}" ]]; then
+              # tauri.conf.json asks for a newer version than any release: use it.
+              VERSION="${CONF}"
+            else
+              IFS=. read -r MAJOR MINOR PATCH <<< "${LATEST}"
+              VERSION="${MAJOR}.${MINOR}.$((PATCH + 1))"
+            fi
+          fi
+          echo "Releasing ${VERSION} (tauri.conf.json says ${CONF})"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=v${VERSION}" >> "$GITHUB_OUTPUT"
+
+  verify:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+      - run: npx tsc --noEmit
+      - run: cargo test --manifest-path src-tauri/Cargo.toml --lib
+
+  release:
+    needs: [check-release]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+      # The build takes its version (and the updater compares versions) from
+      # tauri.conf.json, so stamp this release's number into it.
+      - name: Set the version
+        shell: bash
+        env:
+          VERSION: ${{ needs.check-release.outputs.version }}
+        run: |
+          node -e "const fs=require('fs');const f='src-tauri/tauri.conf.json';const c=JSON.parse(fs.readFileSync(f,'utf8'));c.version=process.env.VERSION;fs.writeFileSync(f,JSON.stringify(c,null,2)+String.fromCharCode(10))"
+          grep '"version"' src-tauri/tauri.conf.json
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        with:
+          tagName: ${{ needs.check-release.outputs.tag }}
+          releaseName: Wallsong ${{ needs.check-release.outputs.tag }}
+          releaseBody: See the assets below to install or auto-update to Wallsong ${{ needs.check-release.outputs.tag }}.
+          # Public once the tests pass (the publish job below).
+          releaseDraft: true
+          prerelease: false
+          includeUpdaterJson: true
+
+  publish:
+    needs: [check-release, verify, release]
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.check-release.outputs.tag }}
+        run: gh release edit "${TAG}" --repo "${GITHUB_REPOSITORY}" --draft=false --latest
+
+  # The tests failed but the build was uploaded: delete the draft so it's never
+  # published (and its version number is free for the next push).
+  discard:
+    needs: [check-release, verify, release]
+    if: ${{ always() && needs.release.result == 'success' && needs.verify.result == 'failure' }}
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.check-release.outputs.tag }}
+        run: gh release delete "${TAG}" --repo "${GITHUB_REPOSITORY}" --yes

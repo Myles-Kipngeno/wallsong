@@ -1,0 +1,139 @@
+.lyric-globe {
+  position: absolute;
+  left: 50%;
+  top: 54%;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  user-select: none;
+}
+
+/* Dark glass body, lit softly from the top. */
+.lyric-globe__glass {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle at 50% 30%, rgba(255, 255, 255, 0.07), transparent 45%),
+    radial-gradient(circle at 50% 50%, rgba(8, 6, 10, 0.35) 0%, rgba(6, 4, 8, 0.62) 70%, rgba(0, 0, 0, 0.78) 100%);
+  box-shadow:
+    inset 0 0 0.9em rgba(255, 255, 255, 0.06),
+    inset 0 -1.4em 2.4em rgba(0, 0, 0, 0.55);
+}
+
+/* Thin rim with two brighter arcs where the light catches the glass. */
+.lyric-globe__rim {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 1.5px solid rgba(255, 255, 255, 0.16);
+}
+.lyric-globe__rim::after {
+  content: "";
+  position: absolute;
+  inset: -1.5px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.55);
+  -webkit-mask: conic-gradient(from 200deg, #000 0deg, transparent 70deg, transparent 180deg, #000 230deg, transparent 300deg, transparent 360deg);
+  mask: conic-gradient(from 200deg, #000 0deg, transparent 70deg, transparent 180deg, #000 230deg, transparent 300deg, transparent 360deg);
+}
+
+/* Bass glow: a fixed shadow whose opacity is driven from JS (compositor only). */
+.lyric-globe__glow {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  opacity: 0.25;
+  box-shadow:
+    0 0 1.2em rgba(255, 255, 255, 0.22),
+    inset 0 0 1.1em rgba(255, 255, 255, 0.12);
+  will-change: opacity;
+}
+
+.lyric-globe__label {
+  position: absolute;
+  left: 50%;
+  top: 42.5%;
+  transform: translate(-50%, -50%);
+  font-family: Inter, system-ui, sans-serif;
+  font-weight: 300;
+  letter-spacing: 0.55em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: rgba(255, 255, 255, 0.32);
+}
+
+/* The ball itself: one rotation here spins every band together. */
+.lyric-globe__space {
+  position: absolute;
+  inset: 0;
+  transform-style: preserve-3d;
+  will-change: transform;
+  --smear: 0px;
+  --smear-a: 0;
+  --tip: 0rad;
+}
+
+/* Darkens words as they reach the rim so they sink into the glass rather
+   than stopping at a hard edge. Sits above the words, below the rim. */
+.lyric-globe__shade {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  pointer-events: none;
+  background: radial-gradient(circle at 50% 50%, transparent 58%, rgba(4, 3, 6, 0.32) 78%, rgba(2, 1, 3, 0.78) 97%);
+}
+
+/* A word only holds its letters: it has no box of its own (a box would
+   flatten the 3D), but its colour, shadow, latitude (--wx) and height (--wz)
+   pass down to them. */
+.lyric-globe__word {
+  display: contents;
+  font-family: Inter, system-ui, sans-serif;
+  font-weight: 800;
+  line-height: 1;
+  white-space: nowrap;
+  letter-spacing: -0.015em;
+  color: rgba(210, 210, 220, 0.85);
+  /* Stacked shadows give the letters a little extruded depth. */
+  text-shadow:
+    0 0.025em 0 rgba(150, 150, 160, 0.9),
+    0 0.05em 0 rgba(95, 95, 105, 0.9),
+    0 0.075em 0 rgba(50, 50, 58, 0.9),
+    0 0.14em 0.2em rgba(0, 0, 0, 0.55),
+    calc(var(--smear) * -1) 0 0.12em rgba(255, 255, 255, var(--smear-a));
+}
+
+/* One letter, set against the ball at its own longitude (--wy) so the word
+   bends round the sphere instead of sticking out past the rim. */
+.lyric-globe__piece {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  /* Room for the glow and smear, which would otherwise be clipped to the
+     letter's own box and show as a faint rectangle. */
+  padding: 0.3em 0.45em;
+  opacity: 0;
+  will-change: transform, opacity;
+  /* --tip is shared and tilts every band at once as the ball tumbles. */
+  transform: translate(-50%, -50%) rotateY(var(--wy, 0rad)) rotateX(calc(var(--wx, 0rad) - var(--tip)))
+    translateZ(var(--wz, 0px)) scale(cos(calc(var(--wx, 0rad) - var(--tip))));
+  transition: color 120ms linear;
+}
+
+/* On the band being sung only the current word is white; the rest of the
+   band stays grey, a touch brighter behind the singing than ahead of it. */
+.lyric-globe__word[data-state="next"] {
+  color: rgba(190, 190, 200, 0.72);
+}
+.lyric-globe__word[data-state="past"] {
+  color: rgba(215, 215, 225, 0.85);
+}
+.lyric-globe__word[data-state="now"] {
+  color: #fff;
+  text-shadow:
+    0 0.025em 0 rgba(190, 190, 200, 0.95),
+    0 0.05em 0 rgba(120, 120, 130, 0.95),
+    0 0.075em 0 rgba(60, 60, 68, 0.95),
+    0 0 0.35em rgba(255, 255, 255, 0.55),
+    calc(var(--smear) * -1) 0 0.12em rgba(255, 255, 255, var(--smear-a));
+}

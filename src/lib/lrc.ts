@@ -26,6 +26,13 @@ export function parseLrc(lrc: string): LyricLine[] {
   return lines.sort((a, b) => a.timeMs - b.timeMs);
 }
 
+const WORD_STAMP = /<\d+:\d+(?:\.\d+)?>/g;
+
+/** The same lines without enhanced LRC word stamps ("<01:02.30>"), for the styles that show text as is. */
+export function stripWordStamps(lines: LyricLine[]): LyricLine[] {
+  return lines.map((l) => (l.text.includes("<") ? { ...l, text: l.text.replace(WORD_STAMP, "").replace(/\s+/g, " ").trim() } : l));
+}
+
 /** Index of the line being sung at `timeMs`, or -1 before the first line. */
 export function currentLineIndex(lines: LyricLine[], timeMs: number): number {
   let lo = 0;

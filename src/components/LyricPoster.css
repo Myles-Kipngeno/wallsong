@@ -1,0 +1,198 @@
+/* The Poster lyric style: a kinetic lyric video built around the artist, on a page in a deep shade
+   of the album colour. --poster-page and --poster-deep come from .stage.poster-page (styles.css). */
+.poster {
+  --page: var(--poster-page, #3d1530);
+  --deep: var(--poster-deep, #1d0a17);
+  --ink: #fffaf2;
+  --ghost: rgba(255, 250, 242, 0.45);
+  --punch: oklch(from var(--c1, #ff3d8b) 0.87 min(c, 0.13) h);
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+  contain: strict;
+}
+
+/* A little light behind the artist, darker at the edges, with a faint grain. */
+.poster__paper {
+  position: absolute;
+  inset: 0;
+  background-color: var(--page);
+  background-image:
+    url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='180' height='180'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 0.07 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>"),
+    radial-gradient(120% 90% at 50% 45%, rgba(255, 255, 255, 0.09) 0%, transparent 45%, rgba(0, 0, 0, 0.42) 100%);
+  transition: background-color 1.2s ease;
+}
+
+/* Takes the small punch on each kick. */
+.poster__stage {
+  position: absolute;
+  inset: 0;
+  transform-origin: 50% 50%;
+  will-change: transform;
+}
+
+/* One scene: the camera moves it as a whole (words and picture together). */
+.poster__scene {
+  position: absolute;
+  inset: 0;
+  transform-origin: 50% 50%;
+  will-change: transform, filter, opacity;
+}
+
+/* ---------- The picture ---------- */
+
+.poster__pics {
+  position: absolute;
+  inset: 0;
+}
+
+/* The artist, cut out: stands on the bottom edge, scaled from the feet. */
+.poster__pic {
+  position: absolute;
+  max-width: none;
+  left: 50%;
+  bottom: 0;
+  width: auto;
+  transform-origin: 50% 100%;
+  filter: drop-shadow(0 1.6vh 2.4vh rgba(0, 0, 0, 0.4));
+}
+
+/* ---------- The words ---------- */
+
+.poster__block {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  text-align: center;
+  white-space: nowrap;
+  font-family: Anton, Impact, "Arial Narrow", sans-serif;
+  font-weight: 400;
+  line-height: 0.9;
+}
+
+/* Words lying on the floor, going away from the viewer. */
+.poster__floor {
+  transform: perspective(900px) rotateX(44deg);
+  transform-origin: 50% 100%;
+}
+
+.poster__row {
+  display: block;
+  line-height: 0.9;
+  letter-spacing: 0.005em;
+}
+/* The punchline of a "between" scene is spread out so the artist can stand in it. */
+.poster__row.is-spread {
+  letter-spacing: 0.42em;
+  margin-right: -0.42em;
+}
+
+/* A word appears when it's sung: faint and soft for a moment, then bright. */
+.poster__word {
+  display: inline-block;
+  color: var(--ink);
+  opacity: 0;
+}
+.poster__row.is-punch {
+  --ink: var(--punch);
+}
+.poster__word + .poster__word {
+  margin-left: 0.2em;
+}
+.poster__word.is-on {
+  opacity: 1;
+  animation: poster-ink 240ms linear both;
+}
+@keyframes poster-ink {
+  0% {
+    opacity: 0;
+    color: var(--ghost);
+    transform: scale(1.12);
+    filter: blur(3px);
+  }
+  12% {
+    opacity: 1;
+  }
+  44% {
+    color: var(--ghost);
+    filter: blur(0);
+  }
+  50% {
+    color: var(--ink);
+    transform: scale(1.02);
+  }
+  100% {
+    opacity: 1;
+    color: var(--ink);
+    transform: none;
+  }
+}
+
+/* Printed across a close-up of the artist. */
+.look-close .poster__word,
+.look-floor .poster__word,
+.look-top .poster__word {
+  text-shadow: 0 0.03em 0.16em rgba(0, 0, 0, 0.6);
+}
+
+/* ---------- The flash of a cut ---------- */
+
+.poster__flash {
+  position: absolute;
+  inset: 0;
+  background: var(--punch);
+  opacity: 0;
+  z-index: 6;
+}
+
+/* ---------- The page's colour under the clock, the song list and the player bar ---------- */
+
+.poster__shade {
+  position: absolute;
+  z-index: 7;
+}
+.poster__shade.is-top {
+  inset: 0 0 auto;
+  background: linear-gradient(to bottom, var(--deep) 0%, color-mix(in srgb, var(--deep) 45%, transparent) 60%, transparent 100%);
+}
+.poster__shade.is-bottom {
+  inset: auto 0 0;
+  background: linear-gradient(to top, var(--deep) 0%, color-mix(in srgb, var(--deep) 75%, transparent) 70%, transparent 100%);
+}
+.poster__shade.is-left {
+  inset: 0 auto 0 0;
+  background: linear-gradient(to right, var(--deep) 0%, color-mix(in srgb, var(--deep) 60%, transparent) 65%, transparent 100%);
+}
+
+/* ---------- Emoji showers ---------- */
+
+.poster__showers {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+}
+.poster__prop {
+  position: absolute;
+  top: -14vh;
+  line-height: 1;
+  animation: poster-fall 2400ms cubic-bezier(0.35, 0.1, 0.6, 1) both;
+  filter: drop-shadow(0 0.8vh 1.2vh rgba(0, 0, 0, 0.2));
+}
+@keyframes poster-fall {
+  from {
+    transform: translate(0, 0) rotate(0);
+  }
+  to {
+    transform: translate(var(--drift), 130vh) rotate(var(--spin));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .poster *,
+  .poster *::before,
+  .poster *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}

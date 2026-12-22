@@ -1,0 +1,100 @@
+/* The book lyric style: a close-up of a printed page. */
+.lyric-book {
+  --paper: #eceef2;
+  --ink: rgba(70, 72, 80, 0.78);
+  --lyric-ink: #15151b;
+  --now-ink: #b0123f;
+  --marker: #ffa6c9;
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: var(--paper);
+  pointer-events: none;
+  user-select: none;
+}
+
+/* Viewport-sized layer that takes the whip blur, so the blur only ever costs
+   one screen's worth of pixels however long the page is. */
+.lyric-book__lens {
+  position: absolute;
+  inset: 0;
+}
+
+.lyric-book__page {
+  position: absolute;
+  left: 0;
+  top: 0;
+  box-sizing: content-box;
+  transform-origin: 0 0;
+  will-change: transform;
+}
+
+.lyric-book__text {
+  margin: 0;
+  font-family: Georgia, "Times New Roman", serif;
+  line-height: 1.42;
+  color: var(--ink);
+  text-align: justify;
+  hyphens: auto;
+  font-kerning: normal;
+}
+
+.lyric-book__prose.is-italic {
+  font-style: italic;
+}
+
+/* Lyrics are set in the same paragraph, in bold sans, a touch smaller so
+   their x-height matches the serif around them. */
+.lyric-book__lyric {
+  font-family: Inter, system-ui, sans-serif;
+  font-weight: 700;
+  font-size: 0.9em;
+  letter-spacing: -0.01em;
+  color: var(--lyric-ink);
+}
+
+.lyric-book__word {
+  position: relative;
+  white-space: nowrap;
+  hyphens: none;
+  transition: color 120ms linear;
+}
+
+/* The highlighter: a pink marker stroke behind the word that grows left to
+   right as the word is sung (--hl from 0 to 1) and stays once sung. Each
+   stroke also covers the space after its word, so a sung phrase reads as one
+   continuous swipe of the marker. */
+.lyric-book__word::before {
+  content: "";
+  position: absolute;
+  left: -0.1em;
+  right: -0.36em;
+  top: 0.08em;
+  bottom: -0.04em;
+  z-index: -1;
+  border-radius: 0.16em 0.3em 0.22em 0.12em;
+  background: var(--marker);
+  transform: scaleX(var(--hl, 0));
+  transform-origin: left center;
+}
+.lyric-book__word[data-last]::before {
+  right: -0.1em;
+}
+
+.lyric-book__word[data-state="now"] {
+  color: var(--now-ink);
+}
+
+/* Top and bottom lines melt into the paper. */
+.lyric-book__fade {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    to bottom,
+    var(--paper) 0%,
+    rgba(236, 238, 242, 0) 15%,
+    rgba(236, 238, 242, 0) 82%,
+    var(--paper) 100%
+  );
+}

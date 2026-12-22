@@ -1,0 +1,20 @@
+/* Emojis next to the sung word. Above the lyrics, under the controls. */
+.lyric-emojis {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.lyric-emoji {
+  position: absolute;
+  line-height: 1;
+  opacity: 0;
+  will-change: transform, opacity;
+  font-family: "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif;
+  filter: drop-shadow(0 0.06em 0.18em rgba(0, 0, 0, 0.45));
+}
+
+.lyric-emoji__face {
+  display: inline-block;
+}
